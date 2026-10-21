@@ -279,13 +279,13 @@ class WebExecutor(Executor):
                     self._blocked.append((url, prob))
                 route.abort("blockedbyclient")
                 return
-            if not req.is_navigation_request():
-                route.continue_()
+            if not url.startswith(("http://", "https://")):
+                route.continue_()   # data:, blob: etc. never touch the network
                 return
-            # Browsers follow redirects without asking route handlers, so a public page could bounce
-            # the agent into the local network. Fetch navigations ourselves without following
-            # redirects, vet the Location, and hand the response back (the browser then requests
-            # the redirect target, which comes through here again).
+            # Browsers follow redirects without asking route handlers, so a public page (or a script,
+            # image or fetch() it makes) could bounce the agent into the local network. Fetch every
+            # request ourselves without following redirects, vet the Location, and hand the response
+            # back (the browser then requests the redirect target, which comes through here again).
             try:
                 resp = route.fetch(max_redirects=0, timeout=30000)
             except Exception:  # noqa: BLE001

@@ -123,3 +123,34 @@ def test_manage_url_ignores_local_links_in_email():
     assert _manage_url(text, "Mystery Service") is None
     text = "Manage your membership: https://www.netflix.com/YourAccount"
     assert _manage_url(text, "Netflix") == "https://www.netflix.com/YourAccount"
+
+
+class _Resp:
+    def __init__(self, status, location=None):
+        self.status, self.headers = status, ({"location": location} if location else {})
+
+
+class _FetchRoute(_Route):
+    def __init__(self, url, resp, nav=False):
+        super().__init__(url, nav)
+        self.resp, self.fulfilled = resp, False
+
+    def fetch(self, **_):
+        return self.resp
+
+    def fulfill(self, **_):
+        self.fulfilled = True
+
+
+def test_subresource_redirect_into_local_network_is_blocked():
+    ex = WebExecutor(start_url="https://shop.example.com/")
+    r = _FetchRoute("https://cdn.example.com/x.js", _Resp(302, "http://192.168.1.1/admin"))
+    ex._route(r)
+    assert r.aborted and not r.fulfilled
+
+
+def test_subresource_normal_response_is_passed_through():
+    ex = WebExecutor(start_url="https://shop.example.com/")
+    r = _FetchRoute("https://cdn.example.com/x.js", _Resp(200))
+    ex._route(r)
+    assert r.fulfilled and not r.aborted
