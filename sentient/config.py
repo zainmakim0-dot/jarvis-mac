@@ -81,6 +81,14 @@ DEFAULTS: dict = {
         "headless": False,
     },
     "server": {"host": "127.0.0.1", "port": 8777},
+    # Double Tap: tap the key twice quickly to draft a reply in your voice where your cursor is.
+    "doubletap": {
+        "enabled": True,
+        "key": "right_option",      # right_option | left_option | right_command | right_control | right_shift | fn
+        "interval_ms": 350,         # max gap between the two taps
+        "model_role": "smart",      # fast for snappier, rougher drafts
+        "confirm": True,            # show the draft in a panel first (Enter inserts); false inserts directly
+    },
 }
 
 

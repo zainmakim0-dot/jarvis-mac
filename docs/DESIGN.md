@@ -30,6 +30,7 @@ sentient/
   overnight/    B  pipeline, scheduler (power/idle/window), launchd
   agent/        C  computer use: runner, web + desktop executors, virtual cursor, workflows, policy
   server/       D  FastAPI dashboard + static UI + menu bar
+  doubletap/    E  Double Tap: hotkey → read context → draft in your voice → insert
 tests/          each owner adds tests/test_<area>_*.py; conftest gives a tmp home + fake_llm
 ```
 
@@ -56,7 +57,11 @@ additive (new helper functions), never change existing signatures.
 
 ## A — connectors
 
-`sentient/connectors/__init__.py` exports:
+`sentient/connectors/__init__.py` is written (core): `Connector` base, `UnavailableConnector`,
+`registry()` (imports `connectors/<name>.py` → class in `MODULES`; import failure → unavailable),
+`ingest(names, progress, should_stop)`, and `permissions()` → `connectors.permissions.checklist()`.
+A writes `mail.py messages.py notes.py calendar.py files.py screenshots.py permissions.py`;
+B writes `demo.py`. The contract:
 
 ```python
 class Connector:                       # base
@@ -78,7 +83,10 @@ Item conventions (others rely on these):
   `participants`=all addresses, `meta={mailbox, to, cc, message_id, has_attachments, account}`,
   `url`="message://<message-id>".
 - message: one Item per conversation per day (`ext_id`=chat guid + date) so threads read
-  naturally; `body` lines "Name: text"; `meta={chat, service}`.
+  naturally; `body` lines "Name: text", and the user's own lines are always "Me: text";
+  `meta={chat, service, handles, from_me: n_lines_from_me}`; `title` = chat display name / contact.
+- email from the user (Sent mailbox, or author address is one of the user's accounts) carries
+  `meta.from_me=True`. Double Tap learns the user's voice from these and from "Me:" lines.
 - note: `title`, `body` plain text, `meta={folder}`.
 - event: `ts`=start, `meta={end, location, calendar, attendees:[{name,email}], notes, all_day, url}`,
   `body`=notes + location + attendees text. Include events from `now-lookback` to `now+60 days`.
@@ -238,3 +246,62 @@ links, overnight schedule + "Run now", activity log), **Profile** (form-fill fac
 **Settings** (models, cloud toggle with an honest privacy note, overnight window, folders).
 `server/menubar.py`: NSStatusItem showing the open-card / pending-approval count, menu with
 "Open Sentient", "Run overnight now", "Pause".
+
+## E — Double Tap (instant replies in your voice)
+
+Tap the hotkey twice (default: right ⌥, `settings.doubletap`) in any text field — a Mail reply,
+Messages, Slack, a web textarea — and Sentient drafts the reply *you* would write, using the
+conversation on screen plus your history with that person, then puts it at your cursor.
+
+```python
+# doubletap/hotkey.py
+class DoubleTapDetector:      # pure state machine, unit-tested: feed(key, down, t) -> bool (fired)
+    # a "tap" = the modifier pressed and released alone (no other key/modifier in between) within
+    # ~300ms; two taps within interval_ms fire. Holding, chording (⌥+letter) or typing resets it.
+def start_listener(on_fire) -> object   # NSEvent global+local monitors for flagsChanged/keyDown
+                                        # (needs Accessibility; returns None + reason if missing)
+# doubletap/context.py
+@dataclass Context: app, bundle_id, window_title, selected_text, field_text, before_cursor,
+                    recipient (best guess: name/email/handle), thread_text (conversation on screen),
+                    kind ("email"|"message"|"chat"|"other")
+def capture() -> Context            # AX: frontmost app → focused element (AXValue, AXSelectedText,
+                                    # AXSelectedTextRange), window title; Mail: quoted original
+                                    # in the reply body + To field; Messages: chat.db rows for the
+                                    # open conversation (window title / selected chat) — read-only
+# doubletap/voice.py
+def my_texts(kind=None, recipient=None, limit=...) -> list[dict]   # the user's own writing from the KB
+def build_voice_profile() -> dict   # stats (length, greeting/sign-off habits, capitalisation,
+                                    # punctuation, emoji, contractions, per-channel differences)
+                                    # + an LLM-written style guide; saved to home()/voice.json;
+                                    # run as an overnight stage
+def voice_profile() -> dict         # cached load (builds a stats-only one if missing)
+def examples(context, k=6) -> list[str]   # the user's own past messages most like this one,
+                                          # same recipient first, same channel second
+# doubletap/draft.py
+def draft_reply(context, instructions=None, stream=None) -> dict
+    # {"text", "recipient", "kind", "examples_used", "kb_hits", "model", "ms"}
+    # prompt = voice guide + few-shot examples + relevant KB facts (intel.search on the thread)
+    # + the thread; if the field already has text, continue/finish it rather than replace it.
+    # Never invents commitments the user didn't make: dates/numbers only from the context.
+# doubletap/insert.py
+def insert(text, context) -> str    # AX set AXSelectedText on the focused element (inserts at the
+                                    # cursor, keeps undo) → fallback: clipboard + ⌘V via CGEvent,
+                                    # restoring the previous clipboard. Returns the method used.
+# doubletap/panel.py                # floating non-activating NSPanel near the caret: "Drafting…",
+                                    # then the draft; ↩ insert, ⌘R regenerate, esc dismiss, type to
+                                    # give an instruction ("shorter", "say no politely")
+# doubletap/app.py
+def attach() -> object               # wire hotkey → capture → draft (background thread) → panel/insert
+                                     # into an already-running NSApplication (the menu bar app calls it)
+def main() -> None                   # `sentient doubletap`: standalone accessory app
+```
+
+Server (D): `POST /api/draft {thread, recipient?, kind?, instructions?, field_text?}` → draft_reply
+on a Context built from the body; `GET /api/voice` → voice_profile(); `POST /api/voice/rebuild`.
+UI: a **Double Tap** view: hotkey + status (Accessibility granted? listener running?), your voice
+profile (stats + style guide, editable notes appended to the guide via settings-free
+`voice.json` "notes"), and a "try it" box (paste a message → draft).
+The menu bar app (`server/menubar.py`) calls `doubletap.app.attach()` when
+`settings.doubletap.enabled`, so one process hosts the menu bar icon, the hotkey and the panel.
+Overnight pipeline (B) runs `doubletap.voice.build_voice_profile()` as a stage after entities.
+Nothing typed is sent anywhere; drafts are never sent automatically — you press send.

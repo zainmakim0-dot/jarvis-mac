@@ -1,0 +1,131 @@
+"""Task kinds the agent knows how to do, and how each one becomes a goal for the model.
+
+Every goal bakes in the same promise: Sentient prepares everything, but the final
+submit / pay / book / confirm is the user's call. The agent *asks* for it by attempting
+the action; the policy turns that attempt into an approval request.
+"""
+from __future__ import annotations
+
+import string
+
+from .. import store
+
+FINAL_STEP_RULE = (
+    "Prepare everything, but do not perform the final submit/pay/book/confirm yourself — that "
+    "requires the user's approval. When only that final step is left, click its button: Sentient "
+    "pauses and asks the user before anything is actually submitted."
+)
+
+WORKFLOWS: dict[str, dict] = {
+    "fill_form": {
+        "title": "Fill in a form",
+        "description": "Open a web form and fill it with your details; you approve the submit.",
+        "params": ["url", "instructions"],
+        "goal": ("Fill in the form at {url} for the user. {instructions} Use the user's profile for personal "
+                 "details and fill every field you have data for. " + FINAL_STEP_RULE),
+        "start_url": "{url}",
+        "executor": "web",
+    },
+    "book_travel": {
+        "title": "Book travel",
+        "description": "Find and prepare a hotel booking for your dates; you approve the booking.",
+        "params": ["destination", "check_in", "check_out", "url", "notes"],
+        "goal": ("Book a hotel in {destination} for the user, checking in {check_in} and checking out "
+                 "{check_out}. {notes} Search with these dates, pick a suitable option, enter the guest "
+                 "details from the user's profile, and continue to the final booking step. " + FINAL_STEP_RULE),
+        "start_url": "{url}",
+        "executor": "web",
+    },
+    "cancel_subscription": {
+        "title": "Cancel a subscription",
+        "description": "Go to the service's account page and get the cancellation ready; you approve it.",
+        "params": ["service", "manage_url"],
+        "goal": ("Cancel the user's {service} subscription. Open the account / manage-subscription page, find "
+                 "the cancellation option and go through the steps (decline retention offers). " + FINAL_STEP_RULE),
+        "start_url": "{manage_url}",
+        "executor": "web",
+    },
+    "expense_report": {
+        "title": "Submit an expense report",
+        "description": "Review a compiled expense report; if a submit URL is set, Sentient files it after you approve.",
+        "params": ["report_path", "submit_url"],
+        "goal": ("Submit the user's expense report at {submit_url}. Enter every line of the report below into the "
+                 "form (date, merchant, category, amount) plus the report totals, then submit it. The user already "
+                 "reviewed and approved this report, so you may click the final submit button."),
+        "start_url": "{submit_url}",
+        "executor": "web",
+    },
+    "custom": {
+        "title": "Do something on the web",
+        "description": "Any goal in the browser. Consequential steps still wait for you.",
+        "params": ["goal", "url"],
+        "goal": "{goal} " + FINAL_STEP_RULE,
+        "start_url": "{url}",
+        "executor": "web",
+    },
+    "desktop": {
+        "title": "Do something in a Mac app",
+        "description": "Operate a native app through Accessibility (needs Accessibility permission).",
+        "params": ["app", "goal"],
+        "goal": ("In the macOS app {app}: {goal} Work through the app's controls. Do not send, save over, "
+                 "delete or confirm anything yourself — when only that final step is left, press its button and "
+                 "Sentient will ask the user for approval first."),
+        "executor": "desktop",
+    },
+}
+
+
+class _Blank(dict):
+    def __missing__(self, key):  # unknown / missing params render as empty text
+        return ""
+
+
+def _render(template: str, params: dict) -> str:
+    vals = _Blank({k: ("" if v is None else str(v)) for k, v in (params or {}).items()})
+    out = string.Formatter().vformat(template, (), vals)
+    return " ".join(out.split())  # collapse the gaps left by empty params
+
+
+def goal_for(kind: str, params: dict) -> str:
+    w = WORKFLOWS.get(kind) or WORKFLOWS["custom"]
+    return _render(w["goal"], params)
+
+
+def start_url_for(kind: str, params: dict) -> str | None:
+    w = WORKFLOWS.get(kind) or {}
+    if "start_url" not in w:
+        return None
+    url = _render(w["start_url"], params).strip()
+    return url or None
+
+
+def title_for(kind: str, params: dict) -> str:
+    p = params or {}
+    if kind == "fill_form":
+        return f"Fill form at {p.get('url') or 'a web page'}"
+    if kind == "book_travel":
+        dest = p.get("destination") or "your trip"
+        dates = f" ({p['check_in']} → {p['check_out']})" if p.get("check_in") and p.get("check_out") else ""
+        return f"Book a hotel in {dest}{dates}"
+    if kind == "cancel_subscription":
+        return f"Cancel {p.get('service') or 'subscription'}"
+    if kind == "expense_report":
+        return "Submit expense report"
+    if kind == "desktop":
+        g = (p.get("goal") or "").strip()
+        return f"{p.get('app') or 'Mac app'}: {g[:60]}" if g else f"Use {p.get('app') or 'a Mac app'}"
+    g = (p.get("goal") or "").strip()
+    return g[:80] or WORKFLOWS.get(kind, {}).get("title", kind)
+
+
+def create_workflow_task(kind: str, params: dict, card_id: int | None = None, status: str = "queued") -> int:
+    if kind not in WORKFLOWS:
+        raise ValueError(f"unknown workflow {kind!r} (known: {', '.join(WORKFLOWS)})")
+    params = {k: v for k, v in (params or {}).items() if v not in (None, "")}
+    if kind == "custom" and not params.get("goal"):
+        raise ValueError("custom tasks need a goal")
+    if kind == "desktop" and not (params.get("app") and params.get("goal")):
+        raise ValueError("desktop tasks need an app and a goal")
+    tid = store.create_task(kind, title_for(kind, params), params, status=status, card_id=card_id)
+    store.log_activity("task", f"Task #{tid} created: {title_for(kind, params)}", {"task_id": tid, "kind": kind})
+    return tid
