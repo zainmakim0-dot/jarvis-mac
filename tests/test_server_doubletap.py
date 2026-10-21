@@ -160,7 +160,7 @@ def test_doubletap_status(client, fake_dt):
     s = client.get("/api/doubletap/status").json()
     assert s["enabled"] is True and s["key"] == "right_option" and s["interval_ms"] == 350
     assert s["accessibility"] is True and s["listener_running"] is False and s["heartbeat_age"] is None
-    assert s["available"] is True and "sentient menubar" in s["start_commands"]
+    assert s["available"] is True and "sentient backend" in s["start_commands"]
     hb = config.home() / "doubletap.heartbeat"
     hb.write_text("{}")
     s = client.get("/api/doubletap/status").json()

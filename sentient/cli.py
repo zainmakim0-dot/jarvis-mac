@@ -16,8 +16,9 @@
     sentient task run ID            run it (pauses for approval on consequential steps)
     sentient task approve ID | reject ID
     sentient workflows              list task kinds
-    sentient serve                  open the dashboard (http://127.0.0.1:8777)
-    sentient menubar                menu bar icon with Sidekick count (also hosts Double Tap)
+    sentient backend [--supervised] everything but the UI: local API, overnight scheduler, Double Tap
+                                    (the menu bar app, app/ → Sentient.app, starts this for you)
+    sentient serve                  the local API only (for development)
     sentient doubletap              Double Tap only: tap right ⌥ twice to draft a reply in your voice
     sentient draft "their message" [--to NAME] [--kind email|message] [-i "shorter"]
     sentient voice [--rebuild]      your writing-voice profile (what Double Tap imitates)
@@ -29,7 +30,6 @@ import argparse
 import json
 import sys
 import time
-import webbrowser
 
 from . import config, store
 
@@ -78,7 +78,7 @@ def cmd_demo(a) -> None:
     print("Demo persona enabled (real sources switched off). Building knowledge base…")
     run = run_overnight(force=True, progress=_progress)
     _print({"status": run["status"], "stats": run["stats"]})
-    print("Now run: sentient serve")
+    print("Open Sentient from the menu bar (build it once with app/build.sh).")
 
 
 def cmd_ingest(a) -> None:
@@ -167,16 +167,13 @@ def cmd_serve(a) -> None:
     import uvicorn
     from .server.app import create_app
     s = config.load_settings()["server"]
-    url = f"http://{s['host']}:{s['port']}"
-    print(f"Sentient dashboard on {url}")
-    if not a.no_open:
-        webbrowser.open(url)
+    print(f"Sentient API on http://{s['host']}:{s['port']} (the menu bar app is the interface)")
     uvicorn.run(create_app(), host=s["host"], port=s["port"], log_level="warning")
 
 
-def cmd_menubar(a) -> None:
-    from .server.menubar import main as menubar_main
-    menubar_main()
+def cmd_backend(a) -> None:
+    from .server.backend import main as backend_main
+    backend_main(supervised=a.supervised)
 
 
 def cmd_doubletap(a) -> None:
@@ -230,8 +227,9 @@ def main(argv: list[str] | None = None) -> None:
     sp = sub.add_parser("task"); sp.add_argument("action", nargs="?", default="list",
                                                  choices=["list", "new", "run", "approve", "reject", "show"])
     sp.add_argument("target", nargs="?"); sp.add_argument("--param", "-p", action="append"); sp.set_defaults(fn=cmd_task)
-    sp = sub.add_parser("serve"); sp.add_argument("--no-open", action="store_true"); sp.set_defaults(fn=cmd_serve)
-    sub.add_parser("menubar").set_defaults(fn=cmd_menubar)
+    sp = sub.add_parser("serve"); sp.add_argument("--no-open", action="store_true", help=argparse.SUPPRESS)
+    sp.set_defaults(fn=cmd_serve)
+    sp = sub.add_parser("backend"); sp.add_argument("--supervised", action="store_true"); sp.set_defaults(fn=cmd_backend)
     sub.add_parser("doubletap").set_defaults(fn=cmd_doubletap)
     sp = sub.add_parser("draft"); sp.add_argument("message", nargs="+"); sp.add_argument("--to")
     sp.add_argument("--kind", default="message", choices=["email", "message", "chat", "other"])

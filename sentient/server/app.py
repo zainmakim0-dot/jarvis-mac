@@ -26,13 +26,11 @@ from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .. import config, db, store
 from . import pause
 
-STATIC_DIR = Path(__file__).resolve().parent / "static"
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 CARD_STATUSES = {"new", "seen", "done", "dismissed"}
 MODEL_PROVIDERS = {"ollama", "gemini", "openrouter", "anthropic"}
@@ -378,8 +376,6 @@ def create_app(port: int | None = None) -> FastAPI:
             resp.headers["Content-Security-Policy"] = "sandbox; default-src 'self' 'unsafe-inline' data:"
         if request.url.path.startswith("/api/"):
             resp.headers["Cache-Control"] = "no-store"
-        elif request.url.path.startswith("/static/") or request.url.path == "/":
-            resp.headers["Cache-Control"] = "no-cache"   # revalidate (ETag) so updates show up at once
         return resp
 
     @app.exception_handler(Unavailable)
@@ -996,7 +992,7 @@ def create_app(port: int | None = None) -> FastAPI:
             "heartbeat_age": age,
             "available": available,
             "unavailable_reason": reason,
-            "start_commands": ["sentient menubar", "sentient doubletap"],
+            "start_commands": ["the Sentient menu bar app", "sentient backend", "sentient doubletap"],
         }
 
     # ------------------------------------------------------------ artifacts
@@ -1023,13 +1019,8 @@ def create_app(port: int | None = None) -> FastAPI:
 
     @app.get("/")
     def index():
-        return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+        return {"name": "Sentient", "detail": "Local API for the Sentient menu bar app. Nothing here is meant for a browser."}
 
-    @app.get("/favicon.ico")
-    def favicon():
-        return FileResponse(STATIC_DIR / "icon.svg", media_type="image/svg+xml")
-
-    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app
 
 

@@ -125,32 +125,92 @@ def test_manage_url_ignores_local_links_in_email():
     assert _manage_url(text, "Netflix") == "https://www.netflix.com/YourAccount"
 
 
-class _Resp:
-    def __init__(self, status, location=None):
-        self.status, self.headers = status, ({"location": location} if location else {})
+# ---------------------------------------------------------------- SOCKS proxy under the agent's browser
+
+import socket
+import struct
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from sentient.agent import netproxy
 
 
-class _FetchRoute(_Route):
-    def __init__(self, url, resp, nav=False):
-        super().__init__(url, nav)
-        self.resp, self.fulfilled = resp, False
-
-    def fetch(self, **_):
-        return self.resp
-
-    def fulfill(self, **_):
-        self.fulfilled = True
-
-
-def test_subresource_redirect_into_local_network_is_blocked():
-    ex = WebExecutor(start_url="https://shop.example.com/")
-    r = _FetchRoute("https://cdn.example.com/x.js", _Resp(302, "http://192.168.1.1/admin"))
-    ex._route(r)
-    assert r.aborted and not r.fulfilled
+def _socks_connect(proxy_port: int, host: str, port: int) -> int:
+    s = socket.create_connection(("127.0.0.1", proxy_port), timeout=5)
+    s.sendall(b"\x05\x01\x00")
+    assert s.recv(2) == b"\x05\x00"
+    h = host.encode()
+    s.sendall(b"\x05\x01\x00\x03" + bytes([len(h)]) + h + struct.pack("!H", port))
+    rep = s.recv(10)
+    s.close()
+    return rep[1]
 
 
-def test_subresource_normal_response_is_passed_through():
-    ex = WebExecutor(start_url="https://shop.example.com/")
-    r = _FetchRoute("https://cdn.example.com/x.js", _Resp(200))
-    ex._route(r)
-    assert r.fulfilled and not r.aborted
+def test_decide_rules():
+    assert netproxy.decide("127.0.0.1", 5000, {"127.0.0.1"})[0] == ["127.0.0.1"]
+    assert netproxy.decide("localhost", 5000, {"127.0.0.1"})[0] is None
+    assert netproxy.decide("192.168.1.1", 80, set())[0] is None
+    assert netproxy.decide("169.254.169.254", 80, set())[0] is None
+    assert netproxy.decide("127.0.0.1", 8777, {"127.0.0.1"})[1] == "Sentient's own dashboard"
+
+
+def test_proxy_handshake_allows_and_refuses():
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    p = netproxy.GuardProxy(lambda: {"127.0.0.1"})
+    try:
+        assert _socks_connect(p.port, "127.0.0.1", srv.server_address[1]) == netproxy.REP_OK
+        assert _socks_connect(p.port, "localhost", srv.server_address[1]) == netproxy.REP_NOT_ALLOWED
+        assert p.blocked and "localhost" in p.blocked[-1][0]
+    finally:
+        p.stop()
+        srv.shutdown()
+
+
+def test_browser_redirects_and_websockets_cannot_reach_local_network():
+    """A page on the task's own host bounces an image, a fetch() and a WebSocket to another local
+    server; route handlers never see those hops, the proxy must refuse them."""
+    hits = []
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            hits.append((self.server.server_address[1], self.path))
+            if self.path == "/":
+                b = (b'<title>A</title><img src="/img"><script>fetch("/api");'
+                     b'new WebSocket("ws://localhost:%d/ws")</script><p>hello</p>' % other.server_address[1])
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(b)
+            elif self.path in ("/img", "/api"):
+                self.send_response(302)
+                self.send_header("Location", f"http://localhost:{other.server_address[1]}/secret")
+                self.end_headers()
+            else:
+                self.send_response(200)
+                self.end_headers()
+
+    site = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    other = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    for s in (site, other):
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    start = f"http://127.0.0.1:{site.server_address[1]}/"
+    ex = WebExecutor(headless=True, start_url=start)
+    try:
+        try:
+            ex.start(start)
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f"no browser: {e}")
+        ex.page.wait_for_timeout(1500)
+        assert "hello" in ex.observe()[0]
+        assert not [h for h in hits if h[0] == other.server_address[1]]
+        assert ex._proxy.blocked
+    finally:
+        ex.close()
+        site.shutdown()
+        other.shutdown()

@@ -67,12 +67,10 @@ def test_unsafe_methods_need_x_sentient(client):
 
 def test_security_headers_and_index(client):
     r = client.get("/")
-    assert r.status_code == 200 and "text/html" in r.headers["content-type"]
+    assert r.status_code == 200 and r.json()["name"] == "Sentient"   # an API, not a web page
     assert "default-src 'self'" in r.headers["content-security-policy"]
     assert r.headers["x-frame-options"] == "DENY"
-    assert '/static/app.js' in r.text and '/static/app.css' in r.text
-    for f in ("app.js", "app.css", "lib.js", "ui.js", "views/today.js", "views/tasks.js", "views/doubletap.js"):
-        assert client.get(f"/static/{f}").status_code == 200, f
+    assert client.get("/static/app.js").status_code == 404
 
 
 def test_unknown_api_is_json_404(client):

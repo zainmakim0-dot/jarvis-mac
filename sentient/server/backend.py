@@ -1,22 +1,26 @@
-"""Sentient in the menu bar: a small glyph with the count of things waiting for you.
+"""The Sentient backend: everything except the user interface, in one background process.
 
-    sentient menubar
+    sentient backend [--supervised]
 
-One accessory process (no Dock icon) that
-  * shows open Sidekick cards + agent steps waiting for approval (polled from the DB every 20s),
-  * opens the dashboard, starting the server in-process if nothing is listening on the port,
-  * runs the overnight pipeline on demand, and pauses / resumes scheduled runs (home()/paused),
-  * hosts Double Tap (`doubletap.app.attach()`) when settings.doubletap.enabled.
+The menu bar app (app/, Sentient.app) starts this and talks to it over the local JSON API.
+One accessory process (no Dock icon, no windows of its own) that
+  * serves the API on 127.0.0.1:<settings.server.port> (server/app.py),
+  * runs the overnight scheduler (overnight/scheduler.daemon_loop; honours the pause flag),
+  * hosts Double Tap (`doubletap.app.attach()`) on its AppKit run loop when settings.doubletap.enabled,
+    attaching / detaching when that setting changes.
 
-Every other part of Sentient is imported lazily; if one is missing the menu says so instead of
-crashing. AppKit is only imported inside main(), so the helpers below are testable anywhere.
+macOS attributes this process's permissions (Full Disk Access, Accessibility...) to the app that
+launched it, so the user grants them once, to Sentient.app. With --supervised it exits when that
+app goes away. SIGTERM shuts everything down cleanly.
+
+Every other part of Sentient is imported lazily; AppKit only inside main(), so the helpers below
+are testable anywhere.
 """
 from __future__ import annotations
 
 import socket
 import threading
 import time
-import webbrowser
 from typing import Any
 
 from .. import config, db, store
@@ -102,14 +106,6 @@ class ServerHost:
             time.sleep(0.1)
         self.error = "The dashboard didn't start in time"
         return False
-
-
-def open_dashboard(host: ServerHost, opener=webbrowser.open) -> bool:
-    port = int(config.load_settings()["server"]["port"])
-    ok = host.ensure(port)
-    if ok:
-        opener(dashboard_url(port))
-    return ok
 
 
 class OvernightRunner:
@@ -207,146 +203,90 @@ class DoubleTapHost:
         return "Double Tap: on" if self.enabled() else "Double Tap: off"
 
 
-# ---------------------------------------------------------------- the app
+# ---------------------------------------------------------------- the process
 
-def main() -> None:
+SETTINGS_POLL_SECONDS = 1.0
+
+
+def main(supervised: bool = False) -> None:
+    import os
+    import signal
+
     try:
-        import objc  # type: ignore
-        from AppKit import (NSApplication, NSApplicationActivationPolicyAccessory, NSImage,  # type: ignore
-                            NSMenu, NSMenuItem, NSStatusBar, NSVariableStatusItemLength)
+        from AppKit import NSApplication, NSApplicationActivationPolicyAccessory  # type: ignore
         from Foundation import NSObject, NSRunLoop, NSRunLoopCommonModes, NSTimer  # type: ignore
+        from PyObjCTools import AppHelper  # type: ignore
     except ImportError as e:
-        raise SystemExit(f"The menu bar app needs pyobjc (AppKit): {e}")
+        raise SystemExit(f"The Sentient backend needs pyobjc (AppKit): {e}")
 
+    port = int(config.load_settings()["server"]["port"])
     server = ServerHost()
-    overnight = OvernightRunner()
     doubletap = DoubleTapHost()
+    terminate = threading.Event()
+    parent = os.getppid()
 
-    class Controller(NSObject):  # type: ignore[misc, valid-type]
-        def init(self):  # noqa: D401 — pyobjc initialiser
-            self = objc.super(Controller, self).init()
-            if self is None:
-                return None
-            self.status_item = None
-            self.items: dict = {}
-            self.last: dict = {}
-            return self
+    if port_listening(port):
+        raise SystemExit(f"Something is already listening on 127.0.0.1:{port} (another Sentient backend?)")
+    if not server.ensure(port, wait=15):
+        raise SystemExit(server.error or "The API server didn't start")
 
-        # ---- setup
-        def applicationDidFinishLaunching_(self, _note) -> None:
-            bar = NSStatusBar.systemStatusBar()
-            self.status_item = bar.statusItemWithLength_(NSVariableStatusItemLength)
-            button = self.status_item.button()
-            img = None
-            try:
-                img = NSImage.imageWithSystemSymbolName_accessibilityDescription_("sun.horizon", "Sentient")
-            except Exception:  # noqa: BLE001 — older macOS
-                img = None
-            if img is not None:
-                img.setTemplate_(True)
-                button.setImage_(img)
-                button.setImagePosition_(2)  # NSImageLeft
-            else:
-                button.setTitle_("◒")
-            menu = NSMenu.alloc().init()
-            menu.setAutoenablesItems_(False)
-            menu.setDelegate_(self)
+    def scheduler() -> None:
+        try:
+            from ..overnight.scheduler import daemon_loop
+        except ImportError as e:
+            print(f"overnight scheduler unavailable: {e}", flush=True)
+            return
+        daemon_loop(terminate=terminate)
 
-            def add(key: str, title: str, action: str | None, shortcut: str = "") -> Any:
-                it = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, action, shortcut)
-                if action:
-                    it.setTarget_(self)
-                else:
-                    it.setEnabled_(False)
-                menu.addItem_(it)
-                self.items[key] = it
-                return it
+    threading.Thread(target=scheduler, name="sentient-scheduler", daemon=True).start()
 
-            add("summary", "…", None)
-            add("note", "", None).setHidden_(True)
-            menu.addItem_(NSMenuItem.separatorItem())
-            add("open", "Open Sentient", "openDashboard:", "o")
-            menu.addItem_(NSMenuItem.separatorItem())
-            add("run", "Run overnight now", "runOvernight:")
-            add("pause", "Pause overnight", "togglePause:")
-            add("doubletap", "Double Tap: off", "toggleDoubleTap:")
-            menu.addItem_(NSMenuItem.separatorItem())
-            add("quit", "Quit Sentient", "quit:", "q")
-            self.status_item.setMenu_(menu)
+    def shutdown(*_a) -> None:
+        if terminate.is_set():
+            return
+        terminate.set()
+        doubletap.detach()
+        try:
+            from ..agent import runner
+            runner.shutdown(timeout=3)
+        except Exception:  # noqa: BLE001
+            pass
+        if server.server is not None:
+            server.server.should_exit = True
+        AppHelper.stopEventLoop()
 
-            if doubletap.enabled():
+    class Ticker(NSObject):  # type: ignore[misc, valid-type]
+        def tick_(self, _timer) -> None:
+            if supervised and os.getppid() != parent:   # the app quit or crashed: don't linger
+                shutdown()
+                return
+            if server.thread is not None and not server.thread.is_alive():
+                shutdown()      # the API server died; let the app restart us
+                return
+            want = doubletap.enabled()
+            if want and not doubletap.running() and not doubletap.error:
                 doubletap.attach()
-            self.refresh_(None)
-            timer = NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats_(
-                POLL_SECONDS, self, "refresh:", None, True)
-            NSRunLoop.currentRunLoop().addTimer_forMode_(timer, NSRunLoopCommonModes)
-
-        # ---- state → menu
-        def refresh_(self, _timer) -> None:
-            try:
-                c = counts()
-            except Exception:  # noqa: BLE001
-                c = {"cards": 0, "approvals": 0, "running": 0}
-            self.last = c
-            button = self.status_item.button() if self.status_item else None
-            if button is not None:
-                button.setTitle_(badge(c) if button.image() is not None else "◒" + badge(c))
-                button.setToolTip_("Sentient: " + summary(c))
-            self.items["summary"].setTitle_(summary(c))
-            note = server.error or overnight.message
-            self.items["note"].setTitle_(note or "")
-            self.items["note"].setHidden_(not note)
-            self.items["run"].setTitle_("Overnight run in progress…" if overnight.running() else "Run overnight now")
-            self.items["run"].setEnabled_(not overnight.running())
-            self.items["pause"].setState_(1 if pause.is_paused() else 0)
-            self.items["pause"].setTitle_("Overnight paused" if pause.is_paused() else "Pause overnight")
-            self.items["doubletap"].setTitle_(doubletap.menu_title())
-            self.items["doubletap"].setState_(1 if doubletap.enabled() and doubletap.running() else 0)
-
-        def menuNeedsUpdate_(self, _menu) -> None:
-            self.refresh_(None)
-
-        # ---- actions
-        def openDashboard_(self, _sender) -> None:
-            def go() -> None:
-                if open_dashboard(server):
-                    server.error = None
-                db.reset_thread_connection()
-            threading.Thread(target=go, name="sentient-open", daemon=True).start()
-
-        def runOvernight_(self, _sender) -> None:
-            overnight.start()
-            self.refresh_(None)
-
-        def togglePause_(self, _sender) -> None:
-            pause.set_paused(not pause.is_paused(), by="menubar")
-            try:
-                store.log_activity("overnight", "Paused overnight runs" if pause.is_paused()
-                                   else "Resumed overnight runs", {"from": "menubar"})
-            except Exception:  # noqa: BLE001
-                pass
-            self.refresh_(None)
-
-        def toggleDoubleTap_(self, _sender) -> None:
-            doubletap.set_enabled(not doubletap.enabled())
-            self.refresh_(None)
-
-        def quit_(self, _sender) -> None:
-            doubletap.detach()
-            if server.server is not None:
-                server.server.should_exit = True
-            NSApplication.sharedApplication().terminate_(None)
+            elif not want and doubletap.running():
+                doubletap.detach()
+            elif want and doubletap.error and not doubletap.running():
+                # retry now and then (e.g. Accessibility was just granted)
+                self.retry = getattr(self, "retry", 0) + 1
+                if self.retry % 10 == 0:
+                    doubletap.error = None
 
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
-    controller = Controller.alloc().init()
-    app.setDelegate_(controller)
-    print(f"Sentient is in your menu bar. Dashboard: {dashboard_url()}")
-    try:
-        from PyObjCTools import AppHelper  # type: ignore
-        AppHelper.runEventLoop(installInterrupt=True)
-    except ImportError:
-        app.run()
+    ticker = Ticker.alloc().init()
+    timer = NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats_(
+        SETTINGS_POLL_SECONDS, ticker, "tick:", None, True)
+    NSRunLoop.currentRunLoop().addTimer_forMode_(timer, NSRunLoopCommonModes)
+    if doubletap.enabled():
+        AppHelper.callAfter(doubletap.attach)
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, lambda *_a: AppHelper.callAfter(shutdown))
+    print(f"READY 127.0.0.1:{port}", flush=True)
+    AppHelper.runEventLoop(installInterrupt=False)
+    shutdown()
+    db.reset_thread_connection()
 
 
 if __name__ == "__main__":

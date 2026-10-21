@@ -30,6 +30,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from .. import config
+from .netproxy import GuardProxy
 from .netguard import hosts_for, is_dashboard, url_problem
 from .policy import normalize_key
 from .executor import (CHECK_ROLES, ActionError, Executor, ExecutorError, compact, descriptor, format_element,
@@ -146,13 +147,17 @@ class WebExecutor(Executor):
         except Exception as e:  # noqa: BLE001
             raise ExecutorError(f"Couldn't start Playwright: {e}") from e
         errors = []
+        # every connection the browser makes goes through netproxy, which enforces netguard
+        # (redirects, subresources, WebSockets and DNS rebinding included)
+        self._proxy = GuardProxy(lambda: self.allowed_hosts,
+                                 on_block=lambda where, why: self._blocked.append((where, why)))
         for profile in self._profiles():
             for label, kw in self._launch_options():
                 try:
                     self.ctx = self._pw.chromium.launch_persistent_context(
                         str(profile), headless=bool(self.headless), viewport=VIEWPORT, accept_downloads=False,
                         args=["--no-first-run", "--no-default-browser-check", "--disable-features=Translate"],
-                        **kw)
+                        proxy=self._proxy.chrome_proxy(), **kw)
                     self.browser_label = label
                     break
                 except Exception as e:  # noqa: BLE001
@@ -238,6 +243,9 @@ class WebExecutor(Executor):
             self.ctx = None
         self._stop_pw()
         self._release_profile()
+        if getattr(self, "_proxy", None) is not None:
+            self._proxy.stop()
+            self._proxy = None
 
     # ------------------------------------------------------------ pages, dialogs
 
@@ -262,8 +270,10 @@ class WebExecutor(Executor):
         return self.page
 
     def _route(self, route) -> None:
-        """Every request passes here: the dashboard is always off-limits; navigations (top-level,
-        frames, popups) must pass netguard.url_problem."""
+        """First line of defence, for clear messages to the model: the dashboard is always
+        off-limits and navigations must pass netguard.url_problem. Everything is then sent by the
+        browser itself (so its cookie / CORS rules apply) through netproxy, which re-checks every
+        connection — including redirect hops and requests that never reach this handler."""
         try:
             req = route.request
             url = req.url
@@ -271,35 +281,13 @@ class WebExecutor(Executor):
             if is_dashboard(url):
                 prob = "That is Sentient's own dashboard — the agent is never allowed to open it."
             elif url.startswith(("http://", "https://")):
-                # every request, not just navigations: a page's fetch()/img/iframe must not reach
-                # this Mac or the local network either
                 prob = url_problem(url, self.allowed_hosts)
             if prob:
                 if req.is_navigation_request():
                     self._blocked.append((url, prob))
                 route.abort("blockedbyclient")
                 return
-            if not url.startswith(("http://", "https://")):
-                route.continue_()   # data:, blob: etc. never touch the network
-                return
-            # Browsers follow redirects without asking route handlers, so a public page (or a script,
-            # image or fetch() it makes) could bounce the agent into the local network. Fetch every
-            # request ourselves without following redirects, vet the Location, and hand the response
-            # back (the browser then requests the redirect target, which comes through here again).
-            try:
-                resp = route.fetch(max_redirects=0, timeout=30000)
-            except Exception:  # noqa: BLE001
-                route.continue_()   # network error etc.: let the browser show its own error
-                return
-            if 300 <= resp.status < 400 and resp.headers.get("location"):
-                from urllib.parse import urljoin
-                target = urljoin(url, resp.headers["location"])
-                prob = url_problem(target, self.allowed_hosts)
-                if prob:
-                    self._blocked.append((target, prob))
-                    route.abort("blockedbyclient")
-                    return
-            route.fulfill(response=resp)
+            route.continue_()
         except Exception as e:  # noqa: BLE001  (page closed mid-request etc.)
             log.debug("route handler: %s", e)
 
