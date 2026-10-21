@@ -1,0 +1,126 @@
+"""Paths, settings and the clock.
+
+Everything Sentient knows lives under one directory (SENTIENT_HOME, default
+~/Library/Application Support/Sentient). Nothing is written anywhere else
+except the optional LaunchAgent plist.
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+from copy import deepcopy
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+def home() -> Path:
+    p = Path(os.environ.get("SENTIENT_HOME") or Path.home() / "Library/Application Support/Sentient")
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def db_path() -> Path:
+    return home() / "sentient.db"
+
+
+def artifacts_dir() -> Path:
+    """Generated files: itineraries, expense reports, agent screenshots."""
+    p = home() / "artifacts"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def now() -> float:
+    """Epoch seconds. Overridable (SENTIENT_NOW) so tests and demos are reproducible."""
+    v = os.environ.get("SENTIENT_NOW")
+    return float(v) if v else time.time()
+
+
+DEFAULTS: dict = {
+    # Which sources the overnight run reads. "demo" is a synthetic persona for trying Sentient out.
+    "sources": {
+        "mail": True,
+        "messages": True,
+        "notes": True,
+        "calendar": True,
+        "files": True,
+        "screenshots": True,
+        "demo": False,
+    },
+    "files": {
+        "folders": ["~/Documents", "~/Desktop", "~/Downloads"],
+        "extensions": [".txt", ".md", ".pdf", ".csv", ".rtf", ".html", ".json"],
+        "max_bytes": 5_000_000,
+    },
+    # Lookback for the first ingest of each source (days).
+    "lookback_days": 180,
+    "overnight": {
+        "window_start": "00:30",   # local time
+        "window_end": "06:30",
+        "require_ac_power": True,
+        "min_idle_minutes": 10,    # user must be away from the keyboard
+        "check_every_minutes": 15,
+    },
+    # Model ids are "<provider>:<model>". Providers: ollama (on-device), gemini, openrouter, anthropic.
+    # Cloud providers are refused unless allow_cloud is true.
+    "models": {
+        "fast": "ollama:qwen2.5:7b",      # extraction, classification, short summaries
+        "smart": "ollama:qwen2.5:14b",    # briefings, meeting prep, answers
+        "agent": "ollama:qwen2.5:14b",    # computer use
+        "embed": "ollama:nomic-embed-text",
+    },
+    "allow_cloud": False,
+    "agent": {
+        "max_steps": 40,
+        # Actions whose target text matches these words pause for your approval.
+        "approval_keywords": ["submit", "pay", "purchase", "buy", "book", "confirm", "place order",
+                              "send", "delete", "cancel subscription", "checkout", "sign", "transfer"],
+        "browser_channel": "chrome",
+        "headless": False,
+    },
+    "server": {"host": "127.0.0.1", "port": 8777},
+}
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = deepcopy(base)
+    for k, v in over.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def settings_path() -> Path:
+    return home() / "settings.json"
+
+
+def load_settings() -> dict:
+    p = settings_path()
+    user = json.loads(p.read_text()) if p.exists() else {}
+    return _merge(DEFAULTS, user)
+
+
+def save_settings(patch: dict) -> dict:
+    """Deep-merge `patch` into the saved settings and return the effective settings."""
+    p = settings_path()
+    user = json.loads(p.read_text()) if p.exists() else {}
+    user = _merge(user, patch)
+    p.write_text(json.dumps(user, indent=2))
+    return _merge(DEFAULTS, user)
+
+
+def load_env() -> None:
+    """Load KEY=VALUE lines from <project>/.env and <home>/.env (cloud keys are optional)."""
+    for f in (PROJECT_ROOT / ".env", home() / ".env"):
+        if not f.exists():
+            continue
+        for line in f.read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))

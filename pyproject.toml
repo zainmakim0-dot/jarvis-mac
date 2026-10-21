@@ -1,0 +1,40 @@
+[project]
+name = "sentient"
+version = "0.1.0"
+description = "A private, on-device intelligence layer for macOS: overnight context building, proactive Sidekick, and computer use."
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "httpx>=0.27",
+  "numpy>=1.26",
+  "pypdf>=4.0",
+  "python-dateutil>=2.9",
+  "playwright>=1.45",
+  "pyobjc-core>=10.3",
+  "pyobjc-framework-Cocoa>=10.3",
+  "pyobjc-framework-Quartz>=10.3",
+  "pyobjc-framework-Vision>=10.3",
+  "pyobjc-framework-ApplicationServices>=10.3",
+  "pyobjc-framework-EventKit>=10.3",
+]
+
+[project.scripts]
+sentient = "sentient.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["sentient"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["live: needs local Ollama / Chrome / macOS permissions (deselect with -m 'not live')"]
+[tool.pyright]
+venvPath = "."
+venv = ".venv"

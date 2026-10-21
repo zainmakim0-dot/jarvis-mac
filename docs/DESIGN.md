@@ -1,0 +1,240 @@
+# Sentient — design
+
+A private intelligence layer for macOS. It reads your digital life **on-device**, builds a
+personal knowledge base overnight while the Mac is charging, surfaces things worth your
+attention (Sidekick), and does tedious computer work for you with its own virtual cursor —
+always stopping for your approval before anything consequential.
+
+## Principles
+
+1. **Local by default.** Ingestion, indexing, extraction, embeddings and answers run on
+   Ollama models on this Mac. The knowledge base never leaves the device. Cloud models are
+   only used if `settings.allow_cloud` is turned on, and then only for the role you point at
+   one (the UI says so plainly).
+2. **Overnight, not in your way.** Heavy work waits for AC power + an idle user + the night
+   window. Everything is incremental and resumable.
+3. **Prepare, don't commit.** Sidekick prepares; the agent fills and navigates; *you* press the
+   button that submits, pays, books, sends or deletes. Consequential actions become an
+   approval request.
+4. **Degrade gracefully.** Missing permission, missing model, unreachable app → that source
+   or feature reports why and everything else keeps working.
+
+## Layout and ownership
+
+```
+sentient/
+  config.py  db.py  store.py  models.py  cli.py     core (done) — shared contracts below
+  connectors/   A  read sources → store.Item; permissions checklist; ingest()
+  demo/         B  synthetic persona dataset (+ connectors/demo.py)
+  intel/        B  index, search, ask, extract, entities, sidekick, prep, briefing
+  overnight/    B  pipeline, scheduler (power/idle/window), launchd
+  agent/        C  computer use: runner, web + desktop executors, virtual cursor, workflows, policy
+  server/       D  FastAPI dashboard + static UI + menu bar
+tests/          each owner adds tests/test_<area>_*.py; conftest gives a tmp home + fake_llm
+```
+
+Owners only edit files in their own directories (plus their tests). Core files are shared and
+should not be changed without a good reason; if a core change is unavoidable, keep it
+additive (new helper functions), never change existing signatures.
+
+## Core contracts (already implemented)
+
+- `config.home()` data dir (env `SENTIENT_HOME`), `config.now()` (env `SENTIENT_NOW`),
+  `config.load_settings()/save_settings(patch)`, `config.artifacts_dir()`.
+- `db.get()` per-thread sqlite connection. Schema in `db.py` — read it.
+- `store.Item(source, ext_id, kind, title, body, ts, author, participants, url, meta)`;
+  `store.upsert_item(item) -> (id, changed)` (changed items get `indexed_at`/`extracted_at`
+  cleared and their chunks/extractions deleted).
+- `store.add_extraction / extractions`, `upsert_card / cards / set_card_status`,
+  `create_task / get_task / tasks / update_task / add_task_step`, `start_run / finish_run /
+  last_run`, `log_activity / activity`, `profile / set_profile`, `save_briefing / latest_briefing`,
+  `rows(sql,args) / one(sql,args)` for ad-hoc reads.
+- `models.chat(messages, role, system, json)`, `models.chat_json(...)`, `models.embed(texts)`,
+  `models.available(role)`, `models.ModelUnavailable`, `models.override(chat=, embed=)`.
+  Roles: `fast` (qwen2.5:7b), `smart` (qwen2.5:14b), `agent` (qwen2.5:14b), `embed`
+  (nomic-embed-text, falls back to a 384-d hashing embedding).
+
+## A — connectors
+
+`sentient/connectors/__init__.py` exports:
+
+```python
+class Connector:                       # base
+    name: str                          # mail | messages | notes | calendar | files | screenshots | demo
+    def check(self) -> tuple[bool, str]          # can we read it right now? reason if not
+    def fetch(self, cursor: str | None, since: float) -> Iterator[store.Item]
+    new_cursor: str | None             # set by fetch once exhausted; persisted to sources.cursor
+
+def registry() -> dict[str, Connector]           # includes DemoConnector from .demo (B writes it)
+def ingest(names: list[str] | None = None, progress=None) -> dict
+    # runs enabled connectors (settings.sources) or `names`, upserts items, updates the
+    # sources table (status ok|unavailable|error, detail, last_run, last_ok, items),
+    # logs activity, returns {source: {"new": n, "updated": n, "status": ..., "detail": ...}}
+def permissions() -> list[dict]                  # [{key, name, ok, detail, settings_url}]
+```
+
+Item conventions (others rely on these):
+- email: `title`=subject, `body`=plain text (HTML stripped), `author`="Name <addr>",
+  `participants`=all addresses, `meta={mailbox, to, cc, message_id, has_attachments, account}`,
+  `url`="message://<message-id>".
+- message: one Item per conversation per day (`ext_id`=chat guid + date) so threads read
+  naturally; `body` lines "Name: text"; `meta={chat, service}`.
+- note: `title`, `body` plain text, `meta={folder}`.
+- event: `ts`=start, `meta={end, location, calendar, attendees:[{name,email}], notes, all_day, url}`,
+  `body`=notes + location + attendees text. Include events from `now-lookback` to `now+60 days`.
+- file: `url`=absolute path, `title`=filename, `body`=extracted text (pdf via pypdf), `meta={ext, size}`.
+- screenshot: `url`=path, `body`=OCR text (Vision framework), `meta={width,height}`.
+
+Real sources: Mail (`~/Library/Mail/V*/MailData/Envelope Index` + `.emlx`, needs Full Disk
+Access), Messages (`~/Library/Messages/chat.db`, FDA; decode `attributedBody` when `text` is
+NULL), Notes (JXA/AppleScript via `osascript`, Automation permission), Calendar (EventKit via
+pyobjc, falling back to JXA), Files (settings.files), Screenshots (screencapture location,
+`Screenshot*`/`Screen Shot*` PNGs, OCR via `Vision.VNRecognizeTextRequest`). Read databases
+read-only (`file:...?mode=ro`, copy to tmp if locked). Never modify user data.
+
+Permissions checklist keys: `full_disk_access`, `accessibility`, `screen_recording`,
+`calendars`, `automation_notes`, `ollama` (with the System Settings deep links
+`x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles` etc.).
+
+## B — intelligence + overnight + demo
+
+```python
+# intel/index.py
+def chunk_text(text, size=1200, overlap=150) -> list[str]
+def index_pending(progress=None, limit=None) -> int     # items with indexed_at NULL → chunks+embeddings
+# intel/search.py
+def search(query, k=10, kinds=None, since=None, until=None) -> list[dict]
+    # hybrid: FTS5 bm25 + cosine over chunk embeddings, reciprocal-rank fusion
+    # each hit: {"item": item_row_dict, "score": float, "snippet": str, "chunk_id": int|None}
+# intel/ask.py
+def ask(question, k=8) -> {"answer": str, "citations": [{"n", "item_id", "title", "source", "kind", "ts"}]}
+    # role "smart"; answers only from retrieved context, cites [n]; if model unavailable
+    # returns the top hits as the answer with a note.
+# intel/extract.py
+def extract_pending(progress=None, limit=None) -> int
+    # rules first (regex: money, dates, flight numbers, confirmation codes, "renews on"...),
+    # then LLM (role "fast", JSON) only on items a keyword prefilter flags. Sets extracted_at.
+# intel/entities.py
+def update_entities() -> int          # people from authors/participants/attendees; mentions
+def infer_profile() -> None           # store.set_profile(..., source="inferred"): name, email, phone...
+# intel/sidekick.py
+def run_detectors(progress=None) -> list[int]   # card ids created/refreshed
+# intel/prep.py
+def prepare_meeting(event_item_id) -> str        # markdown brief
+def build_itinerary(trip_key) -> dict            # {"md": str, "path": html artifact}
+def build_expense_report(start, end) -> int      # task id (kind expense_report, status awaiting_approval)
+# intel/briefing.py
+def build_briefing(progress=None) -> str         # markdown; store.save_briefing(today, md)
+# overnight/pipeline.py
+def run_overnight(force=False, progress=None, should_stop=None) -> dict  # the runs row (dict)
+    # ingest → index → extract → entities/profile → sidekick → prep → briefing
+    # each stage time-boxed + try/except: one failure makes the run "partial", not "failed"
+# overnight/power.py   on_ac_power() -> bool, idle_seconds() -> float, battery() -> dict
+# overnight/scheduler.py  should_run(now=None) -> (bool, reason); daemon_loop()
+    # daemon also stops a running pipeline if the user comes back / unplugs (should_stop)
+# overnight/launchd.py  install() / uninstall() / status() -> dict  (~/Library/LaunchAgents/com.sentient.daemon.plist)
+```
+
+Extraction `data` shapes (UI and agent rely on them):
+- `subscription`: `{service, amount, currency, period: monthly|yearly|weekly, renews_on: "YYYY-MM-DD", manage_url?, last_used?}`
+- `flight`: `{airline, flight_number, from, to, depart: ISO, arrive: ISO, confirmation, passenger?}`
+- `hotel`: `{name, address, check_in: "YYYY-MM-DD", check_out, confirmation}`
+- `car`: `{company, pickup: ISO, dropoff: ISO, location, confirmation}`
+- `receipt`: `{merchant, amount, currency, date: "YYYY-MM-DD", category, business: bool, trip_key?}`
+- `task`: `{text, due?: "YYYY-MM-DD", from?}`  (commitments: "I'll send it by Friday")
+- `ts` column = the date that matters (renewal, departure, check-in, purchase, due).
+
+Card kinds and `actions` (`[{label, type: "task"|"open"|"dismiss"|"ask", task?: {kind, title, params}, url?, question?}]`):
+- `subscription` — renewing in ≤14 days (priority 1 if ≤3 days or price went up / looks unused).
+  Actions: "Cancel for me" → task `cancel_subscription {service, manage_url}`; "Keep".
+- `meeting_prep` — meetings in the next ~36h with external attendees or a non-trivial topic;
+  `body_md` = brief (who they are, last threads, open commitments, docs). Action: "Open brief".
+- `travel` — grouped trip (flights+hotels+cars within a window, keyed `trip:<dest>:<date>`);
+  missing pieces flagged (no hotel for a night, no ride from airport). Actions: "Build itinerary",
+  "Find a hotel" → task `book_travel`.
+- `expense` — business receipts not yet reported. Action: "Compile expense report" → task.
+- `task` — commitments you made that are due soon.
+- `digest` — anything else important (bills due, deliveries, docs waiting for signature).
+
+Demo persona (`sentient/demo/`, `connectors/demo.py` `DemoConnector(name="demo")`): one
+coherent, realistic person (~150–250 items) generated **relative to `config.now()`** so it is
+always "current": emails (incl. subscription renewals with prices, a price increase, flight +
+hotel confirmations for a trip next week, receipts from a past business trip, meeting threads,
+newsletters/noise), messages, notes, calendar events (tomorrow's meetings with external
+people), a couple of files, a screenshot OCR text. It must exercise every card kind.
+
+## C — computer use
+
+```python
+# agent/workflows.py
+WORKFLOWS: dict[str, {"title", "description", "params": [names], "goal": template, "start_url"?: template}]
+    # fill_form, book_travel, cancel_subscription, expense_report(submit), custom (free goal),
+    # desktop (goal on a native app)
+def create_workflow_task(kind, params, card_id=None, status="queued") -> int
+# agent/runner.py
+def run_task(task_id, max_steps=None) -> str   # blocking; returns final status
+def start_task(task_id) -> None                 # background thread (used by the server)
+def approve(task_id, approved: bool, note=None, resume=True) -> str
+def cancel(task_id) -> None
+# agent/policy.py
+def needs_approval(action, element) -> str | None   # reason, using settings.agent.approval_keywords
+```
+
+- **Agent loop**: observe → decide (role `agent`, JSON action) → policy → act → record step
+  (`store.add_task_step` with thought, action, observation, screenshot path). Context given to
+  the model: goal, the user's profile (`store.profile()`), relevant knowledge-base snippets
+  (`intel.search`), the current observation, the last few steps.
+- **Observation, not pixels**: the web executor gives a compact numbered list of interactive
+  elements (role, name/label, value, options) plus page title/URL/visible text excerpt, so a
+  text-only local model can operate it. Screenshots are still captured for the user's review.
+- **Actions**: `goto(url)`, `click(ref)`, `type(ref, text)`, `select(ref, option)`,
+  `check(ref)`, `scroll(dir)`, `press(key)`, `wait(s)`, `extract(note)`, `ask_user(question)`,
+  `done(summary)`, `fail(reason)`.
+- **Web executor**: Playwright driving its *own* Chrome window (persistent profile in
+  `home()/browser-profile`, `channel=settings.agent.browser_channel`), so your browser and
+  your mouse are untouched. A **virtual cursor** (injected overlay: a distinct glowing pointer
+  that glides to each target, ripples on click, label of the current step) shows what it is doing.
+- **Desktop executor** (macOS native apps): Accessibility API via pyobjc — snapshot the
+  frontmost/target app's AX tree into numbered elements, `AXPress`, set `AXValue`, keyboard
+  via `CGEventPostToPid` (does not move your cursor). A transparent click-through overlay
+  window draws the virtual cursor. Needs Accessibility permission; reports cleanly if missing.
+- **Approval**: before a consequential action (policy) the runner screenshots, sets
+  `status=awaiting_approval`, `pending={action, element, reason, screenshot}`, and stops.
+  `approve(..., True)` performs that exact action and continues; reject → `rejected`.
+  `ask_user` also pauses (`pending.type="question"`; the answer comes in `note`).
+- **expense_report** tasks created by B arrive `awaiting_approval` with a report artifact;
+  approving one with `params.submit_url` runs the web agent to submit it, else marks it `done`.
+- Tests: a local fixture site (forms, multi-step booking, a "cancel subscription" flow with a
+  confirm button) served on a random port; agent driven by a scripted fake LLM; plus a
+  `live`-marked test with the real local model.
+
+## D — dashboard
+
+`server/app.py: create_app() -> FastAPI` serving `server/static/` and a JSON API on 127.0.0.1:
+
+```
+GET  /api/status                 counts, sources table, models, permissions, last run, daemon/launchd status
+GET  /api/briefing               latest briefing
+GET  /api/cards                  open cards;  POST /api/cards/{id}/status {status}
+POST /api/cards/{id}/actions/{i} run action i (task → create_workflow_task + start_task)
+GET  /api/search?q=              hybrid search
+POST /api/ask {question}         answer + citations
+GET  /api/items/{id}             one item (for citations)
+GET  /api/tasks, /api/tasks/{id} (with steps);  POST /api/tasks {kind, params}
+POST /api/tasks/{id}/approve {approved, note};  POST /api/tasks/{id}/cancel
+GET  /api/workflows
+GET  /api/profile;  PUT /api/profile {key: value};  DELETE /api/profile/{key}
+GET  /api/settings;  PATCH /api/settings
+POST /api/overnight/run          start a forced run in the background; GET /api/runs
+GET  /api/activity
+GET  /api/artifacts/{path}       files under artifacts_dir only
+```
+
+Views: **Today** (morning briefing + Sidekick cards with their actions), **Ask** (chat over
+your knowledge base, citations open the item), **Tasks** (approval queue first: what the agent
+wants to do, screenshot, Approve/Reject; live step timeline for running tasks; new task from a
+workflow), **Knowledge** (sources with status/counts/last run, permissions checklist with deep
+links, overnight schedule + "Run now", activity log), **Profile** (form-fill facts),
+**Settings** (models, cloud toggle with an honest privacy note, overnight window, folders).
+`server/menubar.py`: NSStatusItem showing the open-card / pending-approval count, menu with
+"Open Sentient", "Run overnight now", "Pause".
