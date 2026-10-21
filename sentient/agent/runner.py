@@ -1,0 +1,845 @@
+"""The agent loop: observe → decide → policy → act → record, with approval pauses.
+
+    run_task(task_id, max_steps=None) -> status    blocking until the task pauses or finishes
+    start_task(task_id) -> None                    same, in the background (the server uses this)
+    approve(task_id, approved, note=None, resume=True) -> status
+    cancel(task_id) -> None
+    shutdown() -> None                             close every live browser (tests, app exit)
+
+How a task survives an approval pause (the resume design)
+----------------------------------------------------------
+Every task runs on its own worker thread, which owns the task's executor (Playwright's sync
+objects can only be used from the thread that created them). When the policy says an action
+needs approval, the worker screenshots the page, records the step, writes
+`status=awaiting_approval` and `pending={type, action, element, descriptor, reason, screenshot,
+url, title, resume}`, and then *parks*: the browser stays open on the exact page with
+everything typed so far, and the thread waits for a decision (up to settings.agent.park_minutes,
+default 30). approve() hands the decision to that thread, which performs exactly the pending
+action (on the same element, accepting a confirm() it raises, since the user approved it) and
+continues the loop; reject records the note and ends the task as `rejected`.
+
+If there is no parked worker (the server restarted, the park timed out, or approve(resume=False)
+was used), approve() starts a fresh worker that *replays*: it re-opens the persistent browser
+profile (cookies/logins/server session intact) at `pending.resume.url`, re-applies the values the
+agent had typed/selected/ticked on that page (`pending.resume.fields`, each keyed by an element
+descriptor — tag, role, name, type, id, name attribute, form action, position among look-alikes),
+re-locates the pending element by its descriptor and performs the approved action. If the
+element can't be found again, nothing is clicked: the agent looks at the page afresh (which
+leads to a new approval request). Limitation: a page that was itself the result of a POST
+without a redirect can't be re-opened by URL.
+
+Everything the model needs for context (recent steps, the user's answers, saved notes) is read
+back from task_steps, so a replayed task continues with the same memory.
+"""
+from __future__ import annotations
+
+import html
+import json
+import logging
+import queue
+import re
+import threading
+import time
+import traceback
+from pathlib import Path
+
+from .. import config, db, models, store
+from . import policy, prompt, workflows
+from .executor import ActionError, Executor, ExecutorError, compact
+
+log = logging.getLogger("sentient.agent")
+
+FINAL = {"done", "failed", "cancelled", "rejected"}
+BOOKKEEPING = {"user_answer", "user_decision"}
+REPORT_PENDING = {"review", "report"}   # expense_report awaiting the user's review (B uses "review")
+MAX_CONSECUTIVE_ERRORS = 4
+JSON_RETRIES = 2
+
+_lock = threading.RLock()
+_registry: dict[int, "_Session"] = {}
+
+
+class _Session:
+    def __init__(self, task_id: int):
+        self.task_id = task_id
+        self.inbox: queue.Queue = queue.Queue()
+        self.cancel = threading.Event()
+        self.stop = threading.Event()      # shutdown: close the browser but keep the task's state
+        self.settled = threading.Event()
+        self.waiting = False
+        self.status: str | None = None
+        self.thread: threading.Thread | None = None
+        self.executor: Executor | None = None
+
+
+class _Stop(Exception):
+    def __init__(self, status: str):
+        self.status = status
+
+
+# ---------------------------------------------------------------- settings / small helpers
+
+def _agent_settings() -> dict:
+    try:
+        return config.load_settings().get("agent", {})
+    except Exception:  # noqa: BLE001
+        return dict(config.DEFAULTS["agent"])
+
+
+def _park_seconds() -> float:
+    try:
+        return float(_agent_settings().get("park_minutes", 30)) * 60
+    except (TypeError, ValueError):
+        return 1800.0
+
+
+def _shots_dir(task_id: int) -> Path:
+    p = config.artifacts_dir() / "tasks" / str(task_id)
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _steps(task_id: int) -> list[dict]:
+    return (store.get_task(task_id) or {}).get("steps", [])
+
+
+def _model_steps(steps: list[dict]) -> int:
+    return sum(1 for s in steps if not (isinstance(s.get("action"), dict) and s["action"].get("type") in BOOKKEEPING))
+
+
+def _next_n(task_id: int) -> int:
+    r = store.one("SELECT COALESCE(MAX(n),0)+1 n FROM task_steps WHERE task_id=?", (task_id,))
+    return int(r["n"]) if r else 1
+
+
+def _set_status(task_id: int, status: str, **fields) -> str:
+    """Write a status unless the user cancelled the task meanwhile. Returns the status in effect."""
+    with _lock:
+        t = store.get_task(task_id)
+        if t and t["status"] == "cancelled" and status != "cancelled":
+            return "cancelled"
+        store.update_task(task_id, status=status, **fields)
+        return status
+
+
+def _activity(task_id: int, msg: str) -> None:
+    try:
+        store.log_activity("task", msg, {"task_id": task_id})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _executor_kind(task: dict) -> str:
+    return (workflows.WORKFLOWS.get(task["kind"]) or {}).get("executor", "web")
+
+
+def _make_executor(task: dict) -> Executor:
+    if _executor_kind(task) == "desktop":
+        from .desktop import DesktopExecutor
+        return DesktopExecutor(task_id=task["id"], app=(task.get("params") or {}).get("app"))
+    from .web import WebExecutor
+    return WebExecutor(task_id=task["id"], start_url=workflows.start_url_for(task["kind"], task.get("params") or {}))
+
+
+def _report_text(path: str | None, limit: int = 4000) -> str:
+    if not path:
+        return ""
+    text = str(path)
+    if "<" in text and (">" in text or "\n" in text):   # inline HTML (params.report_html) rather than a path
+        raw, is_html = text, True
+    else:
+        p = Path(text).expanduser()
+        if not p.is_absolute():
+            p = config.artifacts_dir() / p
+        try:
+            raw = p.read_text(errors="replace")
+        except (OSError, ValueError):
+            return ""
+        is_html = p.suffix.lower() in (".html", ".htm")
+    if is_html:
+        raw = re.sub(r"(?is)<(script|style).*?</\1>", " ", raw)
+        raw = re.sub(r"(?i)<br\s*/?>|</(p|div|tr|li|h\d)>", "\n", raw)
+        raw = re.sub(r"(?i)</t[dh]>", " | ", raw)
+        raw = html.unescape(re.sub(r"<[^>]+>", " ", raw))
+    raw = "\n".join(" ".join(line.split()) for line in raw.splitlines())
+    raw = re.sub(r"\n{2,}", "\n", raw).strip()
+    return raw[:limit]
+
+
+def goal_text(task: dict) -> str:
+    params = task.get("params") or {}
+    goal = workflows.goal_for(task["kind"], params)
+    if task["kind"] == "expense_report":
+        rep = _report_text(params.get("report_path")) or _report_text(params.get("report_html"))
+        if rep:
+            goal += "\nTHE REPORT:\n" + rep
+        if params.get("total"):
+            goal += f"\nREPORT TOTAL: {params['total']} {params.get('currency') or ''}".rstrip()
+        if params.get("start") and params.get("end"):
+            goal += f"\nREPORT PERIOD: {params['start']} to {params['end']}"
+    return goal
+
+
+def _kb_snippets(goal: str, k: int = 4) -> list[str]:
+    try:
+        from ..intel.search import search  # written concurrently by B; optional
+    except Exception:  # noqa: BLE001
+        return []
+    try:
+        hits = search(goal[:500], k=k) or []
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for h in hits[:k]:
+        try:
+            item = h.get("item") or {}
+            snip = " ".join(str(h.get("snippet") or item.get("body") or "").split())[:260]
+            out.append(f"{item.get('title') or item.get('kind') or 'item'}: {snip}")
+        except Exception:  # noqa: BLE001
+            continue
+    return out
+
+
+def _known_text(goal: str, profile: dict, kb: list[str], steps: list[dict], observation: str, params: dict) -> str:
+    bits = [goal, observation, json.dumps(params, default=str), *kb, *profile.values()]
+    for q, a in prompt.answers_from(steps):
+        bits.append(a)
+    bits += prompt.notes_from(steps)
+    return "\n".join(str(b) for b in bits)
+
+
+# ---------------------------------------------------------------- public API
+
+def run_task(task_id: int, max_steps: int | None = None) -> str:
+    """Run until the task pauses (awaiting_approval) or finishes. Returns the status."""
+    sess, status = _launch(task_id, max_steps=max_steps)
+    if sess is None:
+        return status
+    sess.settled.wait()
+    return sess.status or (store.get_task(task_id) or {}).get("status", "failed")
+
+
+def start_task(task_id: int, max_steps: int | None = None) -> None:
+    _launch(task_id, max_steps=max_steps)
+
+
+def approve(task_id: int, approved: bool, note: str | None = None, resume: bool = True) -> str:
+    t = store.get_task(task_id)
+    if not t:
+        raise ValueError(f"no task #{task_id}")
+    decision = {"approved": bool(approved), "note": (note or None), "resume": resume}
+    with _lock:
+        sess = _registry.get(task_id)
+        if sess is not None and sess.waiting:
+            sess.waiting = False
+            sess.settled.clear()
+            sess.inbox.put(decision)
+            live = sess
+        else:
+            live = None
+    if live is not None:
+        live.settled.wait()
+        return live.status or store.get_task(task_id)["status"]
+    if t["status"] not in ("awaiting_approval", "approved"):
+        return t["status"]
+    pending = t.get("pending") if isinstance(t.get("pending"), dict) else {}
+    if not approved:
+        return _reject(task_id, pending, note)
+    if t["kind"] == "expense_report" and pending.get("type", "review") in REPORT_PENDING:
+        params = t.get("params") or {}
+        store.add_task_step(task_id, "You approved the expense report.",
+                            {"type": "user_decision", "approved": True, "of": "report", "note": note},
+                            note or "Approved.", None)
+        if not params.get("submit_url"):
+            _activity(task_id, f"Expense report #{task_id} approved")
+            cur = f" {params['currency']}" if params.get("currency") else ""
+            total = f" ({params['total']}{cur})" if params.get("total") not in (None, "") else ""
+            return _set_status(task_id, "done", pending=None,
+                               result=f"You reviewed and approved the expense report{total}. There is no submit "
+                                      "address, so nothing was sent — it's ready for you to file.")
+        _set_status(task_id, "queued", pending=None)
+        if not resume:
+            return "queued"
+        return run_task(task_id)
+    if not resume:
+        pending = dict(pending, approved=True, note=note)
+        return _set_status(task_id, "approved", pending=pending)
+    sess, status = _launch(task_id, decision=decision, force=True)
+    if sess is None:
+        return status
+    sess.settled.wait()
+    return sess.status or store.get_task(task_id)["status"]
+
+
+def cancel(task_id: int) -> None:
+    with _lock:
+        sess = _registry.get(task_id)
+        if sess is not None:
+            sess.cancel.set()
+        t = store.get_task(task_id)
+        if t and t["status"] not in FINAL:
+            store.update_task(task_id, status="cancelled", result="Cancelled by you.")
+            _activity(task_id, f"Task #{task_id} cancelled")
+    if sess is not None and sess.thread is not None and sess.thread is not threading.current_thread():
+        sess.thread.join(timeout=3)
+
+
+def shutdown(timeout: float = 5) -> None:
+    """Close every live task browser (parked tasks stay awaiting_approval and resume by replay)."""
+    with _lock:
+        sessions = list(_registry.values())
+    for s in sessions:
+        s.stop.set()
+        s.inbox.put({"shutdown": True})
+    for s in sessions:
+        if s.thread is not None and s.thread is not threading.current_thread():
+            s.thread.join(timeout=timeout)
+
+
+def running() -> list[int]:
+    with _lock:
+        return sorted(_registry)
+
+
+# ---------------------------------------------------------------- worker management
+
+def _launch(task_id: int, max_steps: int | None = None, decision: dict | None = None,
+            force: bool = False) -> tuple[_Session | None, str]:
+    t = store.get_task(task_id)
+    if not t:
+        raise ValueError(f"no task #{task_id}")
+    with _lock:
+        existing = _registry.get(task_id)
+        if existing is not None:
+            return existing, existing.status or t["status"]
+        status = t["status"]
+        if status in FINAL:
+            return None, status
+        if status == "awaiting_approval" and not force:
+            return None, status   # waits for approve()
+        if status == "approved" and decision is None:
+            p = t.get("pending") if isinstance(t.get("pending"), dict) else {}
+            decision = {"approved": True, "note": p.get("note"), "resume": True}
+        if t["kind"] == "expense_report" and status in ("queued", "draft") and not _report_approved(t["steps"]):
+            # B normally creates these awaiting_approval; make sure the user reviews the report first
+            store.update_task(task_id, status="awaiting_approval", pending={
+                "type": "review", "reason": "Review the expense report before Sentient files it",
+                "report_path": (t.get("params") or {}).get("report_path")})
+            return None, "awaiting_approval"
+        store.update_task(task_id, status="running")
+        sess = _Session(task_id)
+        sess.status = "running"
+        _registry[task_id] = sess
+        th = threading.Thread(target=_worker, args=(sess, max_steps, decision), daemon=True,
+                              name=f"sentient-task-{task_id}")
+        sess.thread = th
+    th.start()
+    return sess, "running"
+
+
+def _worker(sess: _Session, max_steps: int | None, decision: dict | None) -> None:
+    tid = sess.task_id
+    status = "failed"
+    try:
+        status = _drive(sess, max_steps, decision)
+    except _Stop as s:
+        status = s.status
+    except models.ModelUnavailable as e:
+        status = _set_status(tid, "failed", result=f"The agent's model isn't available: {e}")
+    except ExecutorError as e:
+        status = _set_status(tid, "failed", result=str(e))
+    except Exception as e:  # noqa: BLE001  never an unhandled exception in the thread
+        log.error("task %s crashed: %s", tid, traceback.format_exc())
+        try:
+            status = _set_status(tid, "failed", result=f"Something went wrong while running the task: {e}")
+        except Exception:  # noqa: BLE001
+            pass
+    finally:
+        if sess.executor is not None:
+            try:
+                sess.executor.close()
+            except Exception:  # noqa: BLE001
+                pass
+            sess.executor = None
+        with _lock:
+            if _registry.get(tid) is sess:
+                del _registry[tid]
+            sess.waiting = False
+        try:
+            t = store.get_task(tid)
+            if t and t["status"] == "cancelled":
+                status = "cancelled"
+        except Exception:  # noqa: BLE001
+            pass
+        sess.status = status
+        sess.settled.set()
+        db.reset_thread_connection()
+
+
+def _check_cancel(sess: _Session) -> None:
+    if sess.cancel.is_set():
+        raise _Stop("cancelled")
+    if sess.stop.is_set():
+        raise _Stop(_set_status(sess.task_id, "failed", pending=None,
+                                result="Interrupted: Sentient shut down while this task was running. Start it again."))
+    t = store.get_task(sess.task_id)
+    if t is None:
+        raise _Stop("cancelled")
+    if t["status"] == "cancelled":
+        raise _Stop("cancelled")
+
+
+# ---------------------------------------------------------------- the loop
+
+class _Ctx:
+    """Per-run state of one task."""
+
+    def __init__(self, sess: _Session, task: dict, max_steps: int | None):
+        self.sess = sess
+        self.task = task
+        self.tid = task["id"]
+        self.kind = _executor_kind(task)
+        self.params = task.get("params") or {}
+        self.goal = goal_text(task)
+        self.profile = store.profile()
+        self.kb = _kb_snippets(self.goal)
+        s = _agent_settings()
+        self.max_steps = int(max_steps or s.get("max_steps") or 40)
+        self.system = prompt.system_prompt(self.kind)
+        self.errors = 0
+        self.extra: str | None = None
+        self.last_obs = ""
+        self.elements: dict[int, dict] = {}
+
+    @property
+    def ex(self) -> Executor:
+        return self.sess.executor
+
+
+def _drive(sess: _Session, max_steps: int | None, decision: dict | None) -> str:
+    task = store.get_task(sess.task_id)
+    c = _Ctx(sess, task, max_steps)
+    pending = task.get("pending") if isinstance(task.get("pending"), dict) else None
+
+    sess.executor = _make_executor(task)
+    start_url = workflows.start_url_for(task["kind"], c.params)
+    resume_state = (pending or {}).get("resume") if decision else None
+    if resume_state and resume_state.get("url"):
+        sess.executor.start(None)
+        note = sess.executor.restore(resume_state)
+        store.add_task_step(c.tid, "Re-opened the page to continue after your answer/approval.",
+                            {"type": "goto", "url": resume_state["url"], "replay": True}, note,
+                            _shot(c, _next_n(c.tid)))
+    else:
+        sess.executor.start(start_url)
+    _activity(c.tid, f"Agent started on task #{c.tid}: {task['title']}")
+
+    if decision is not None and pending:
+        r = _apply_decision(c, pending, decision, live=False)
+        if r is not None:
+            return r
+    return _loop(c)
+
+
+def _shot(c: _Ctx, n: int) -> str | None:
+    if c.ex is None:
+        return None
+    return c.ex.screenshot(_shots_dir(c.tid) / f"step-{n}.jpg")
+
+
+def _loop(c: _Ctx) -> str:
+    while True:
+        _check_cancel(c.sess)
+        steps = _steps(c.tid)
+        used = _model_steps(steps)
+        if used >= c.max_steps:
+            where = ""
+            try:
+                first = c.last_obs.splitlines()[:2]
+                where = " Last page: " + " / ".join(x.split(": ", 1)[-1] for x in first) if first else ""
+            except Exception:  # noqa: BLE001
+                pass
+            return _set_status(c.tid, "failed", pending=None,
+                               result=f"Stopped after {used} steps without finishing (the step limit is "
+                                      f"{c.max_steps}).{where}")
+
+        try:
+            obs, elements = c.ex.observe()
+        except ActionError as e:
+            obs, elements = f"(couldn't read the page: {e})", {}
+        c.last_obs, c.elements = obs, elements
+
+        thought, action, err = _decide(c, steps, obs, used + 1)
+        _check_cancel(c.sess)
+        if err:
+            c.errors += 1
+            store.add_task_step(c.tid, thought or None, action, f"Error: {err}", None)
+            if c.errors >= MAX_CONSECUTIVE_ERRORS:
+                return _set_status(c.tid, "failed", pending=None,
+                                   result=f"The agent kept producing actions it couldn't carry out. Last problem: {err}")
+            continue
+
+        r = _step(c, thought, action, elements, steps)
+        if r is not None:
+            return r
+
+
+def _decide(c: _Ctx, steps: list[dict], obs: str, step_no: int) -> tuple[str, dict | None, str | None]:
+    msg = prompt.build_message(c.goal, c.profile, c.kb, steps, obs, step_no, c.max_steps, c.extra)
+    c.extra = None
+    messages = [{"role": "user", "content": msg}]
+    last_err = None
+    for attempt in range(JSON_RETRIES + 1):
+        try:
+            out = models.chat_json(messages, role="agent", system=c.system)
+        except models.ModelUnavailable:
+            raise
+        except (json.JSONDecodeError, ValueError) as e:
+            last_err = "the reply was not valid JSON"
+            messages = messages[:1] + [{"role": "user", "content": "Your previous reply was not valid JSON. "
+                                        "Reply with only one JSON object: {\"thought\": \"...\", \"action\": {...}}"}]
+            log.info("task %s: invalid JSON from model (%s)", c.tid, e)
+            continue
+        try:
+            thought, action = prompt.parse_decision(out, c.kind)
+        except prompt.InvalidAction as e:
+            return "", {"type": "invalid", "raw": out if isinstance(out, (dict, list)) else str(out)[:300]}, str(e)
+        problem = prompt.validate(action, c.elements)
+        if problem:
+            return thought, action, problem
+        return thought, action, None
+    return "", None, f"{last_err} (after {JSON_RETRIES + 1} tries). Reply with one JSON object only."
+
+
+def _element_for(c: _Ctx, action: dict) -> dict | None:
+    ref = action.get("ref")
+    if ref is not None:
+        return c.elements.get(ref)
+    if action["type"] == "press":
+        return c.ex.focused()
+    return None
+
+
+def _repeats(steps: list[dict], action: dict) -> int:
+    n = 0
+    key = prompt.describe_action(action)
+    for s in reversed(steps):
+        a = s.get("action") if isinstance(s.get("action"), dict) else None
+        if a is None or prompt.describe_action(a) != key:
+            break
+        n += 1
+    return n
+
+
+def _step(c: _Ctx, thought: str, action: dict, elements: dict, steps: list[dict]) -> str | None:
+    t = action["type"]
+    n = _next_n(c.tid)
+
+    if t == "done":
+        push = _done_pushback(c, steps, elements)
+        if push:
+            store.add_task_step(c.tid, thought, action, push, None)
+            c.extra = push
+            return None
+        summary = str(action.get("summary") or thought or "Done.")
+        store.add_task_step(c.tid, thought, action, "Finished.", _shot(c, n))
+        _activity(c.tid, f"Task #{c.tid} finished: {summary[:120]}")
+        return _set_status(c.tid, "done", pending=None, result=summary)
+    if t == "fail":
+        reason = str(action.get("reason") or thought or "The agent gave up.")
+        store.add_task_step(c.tid, thought, action, "Gave up.", _shot(c, n))
+        return _set_status(c.tid, "failed", pending=None, result=f"The agent couldn't finish: {reason}")
+    if t == "extract":
+        store.add_task_step(c.tid, thought, action, f"Saved note: {action.get('note')}", None)
+        c.errors = 0
+        return None
+    if t == "ask_user":
+        return _pause(c, n, thought, action, None, None, "question")
+
+    el = _element_for(c, action)
+    if t == "type":
+        known = _known_text(c.goal, c.profile, c.kb, steps, c.last_obs, c.params)
+        bad = prompt.invented_data(str(action.get("text") or ""), known, el)
+        if bad:
+            c.errors += 1
+            store.add_task_step(c.tid, thought, action,
+                                f"Error: {bad} is not in the user's profile, the goal or anything the user told you. "
+                                "Don't invent personal data — use ask_user to get it.", None)
+            return None
+
+    reason = policy.needs_approval(action, el, executor=c.kind)
+    if not reason and c.kind == "desktop" and t not in ("extract", "wait", "ask_user", "done", "fail"):
+        reason = _sensitive_app_reason(c, steps)
+    if not reason and el and el.get("confirms") and t in ("click", "press"):
+        reason = f"The page asks to confirm: “{el['confirms'][:160]}”"
+    approved = False
+    if reason and _preapproved(c, action, el, steps):
+        approved = True
+        reason = None
+    if reason:
+        return _pause(c, n, thought, action, el, reason, "action")
+
+    nudge = _empty_fields_nudge(c, action, el, elements, steps)
+    if nudge:
+        store.add_task_step(c.tid, thought, action, nudge, _shot(c, n))
+        return None
+
+    if _repeats(steps, action) >= 2:
+        c.extra = (f"You have already done “{prompt.describe_action(action)}” {_repeats(steps, action)} times in a "
+                   "row. It is not helping — do something different.")
+    try:
+        note = c.ex.act(action, el, approved=approved)
+        c.errors = 0
+    except ActionError as e:
+        c.errors += 1
+        store.add_task_step(c.tid, thought, action, f"Error: {e}", _shot(c, n))
+        if c.errors >= MAX_CONSECUTIVE_ERRORS:
+            return _set_status(c.tid, "failed", pending=None,
+                               result=f"The agent kept hitting errors on the page. Last one: {e}")
+        return None
+    if approved:
+        action = dict(action, preapproved=True)
+        note = "Pre-approved (you approved this expense report). " + note
+    store.add_task_step(c.tid, thought, action, note, _shot(c, n))
+    return None
+
+
+def _empty_fields_nudge(c: _Ctx, action: dict, el: dict | None, elements: dict, steps: list[dict]) -> str | None:
+    """Small models like to press Search / Continue before filling the form. The first time a form's
+    submit is clicked while its text fields are empty, say so instead of clicking (once per button)."""
+    if action["type"] != "click" or not el or not el.get("submit") or not el.get("form"):
+        return None
+    form = el["form"]
+    empties = [e for _, e in sorted(elements.items())
+               if e.get("form") == form and not e.get("disabled") and not e.get("readonly")
+               and e.get("role") in ("textbox", "searchbox", "textarea") and not (e.get("value") or "").strip()]
+    if not empties:
+        return None
+    key = {"form": form.get("action"), "button": el.get("name")}
+    for s in steps:
+        a = s.get("action") if isinstance(s.get("action"), dict) else {}
+        if a.get("nudge") == key or (a.get("nudge") and a.get("ref") == el.get("ref")):
+            return None
+    action["nudge"] = key
+    names = ", ".join(f"[{e['ref']}] “{(e.get('name') or e.get('placeholder') or '')[:40]}”" for e in empties[:6])
+    return (f"Not clicked yet: these fields of the form are still empty: {names}. Fill the ones you have data for "
+            f"(from the goal, profile or answers) first; leave the others empty and then click "
+            f"[{el['ref']}] “{el.get('name')}” again.")
+
+
+def _done_pushback(c: _Ctx, steps: list[dict], elements: dict) -> str | None:
+    """Small models like to say "done" right before the final button. Push back once."""
+    if c.task["kind"] not in ("fill_form", "book_travel", "cancel_subscription", "custom", "expense_report"):
+        return None
+    for s in steps:
+        a = s.get("action") if isinstance(s.get("action"), dict) else {}
+        if a.get("type") == "user_decision" or a.get("approval") or a.get("approved") or a.get("preapproved"):
+            return None
+        if "Waiting for your approval" in str(s.get("observation") or ""):
+            return None
+        if "Not finished yet" in str(s.get("observation") or ""):
+            return None
+    for ref in sorted(elements):
+        e = elements[ref]
+        if e.get("disabled") or e.get("role") not in ("button", "link"):
+            continue
+        if policy.needs_approval({"type": "click", "ref": ref}, e):
+            return (f"Not finished yet: the final step hasn't been done. [{ref}] “{(e.get('name') or '')[:80]}” is "
+                    "still on the page. If the form is complete, click it — Sentient will ask the user for approval "
+                    "before anything is sent. (If the goal really is complete, reply done again.)")
+    return None
+
+
+def _sensitive_app_reason(c: _Ctx, steps: list[dict]) -> str | None:
+    """Terminal, Script Editor, Shortcuts, System Settings...: the first action there needs approval."""
+    from .desktop import is_sensitive_app
+    app = c.params.get("app")
+    if not is_sensitive_app(app):
+        return None
+    for s in steps:
+        a = s.get("action") if isinstance(s.get("action"), dict) else {}
+        if a.get("approved") or a.get("approval"):
+            return None
+    return (f"{app} can run commands or change system settings, so Sentient asks before its first action there")
+
+
+def _report_approved(steps: list[dict]) -> bool:
+    return any(isinstance(s.get("action"), dict) and s["action"].get("type") == "user_decision"
+               and s["action"].get("approved") and s["action"].get("of") == "report" for s in steps)
+
+
+def _host(url: str | None) -> str:
+    from urllib.parse import urlparse
+    try:
+        return (urlparse(str(url or "")).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return ""
+
+
+def _preapproved(c: _Ctx, action: dict, el: dict | None, steps: list[dict]) -> bool:
+    """An approved expense report's own final submit: once, only the submit button of a form, only on
+    the submit_url's host (both the live page and the form's resolved action). Nothing else."""
+    from urllib.parse import urljoin
+    if c.task["kind"] != "expense_report" or not _report_approved(steps):
+        return False
+    if any(isinstance(s.get("action"), dict) and s["action"].get("preapproved") for s in steps):
+        return False
+    if action["type"] not in ("click", "press") or not el:
+        return False
+    if action["type"] == "press" and policy.normalize_key(action.get("key")).split("+")[-1] not in policy.ACTIVATE_BASES:
+        return False
+    form = el.get("form")
+    if not el.get("submit") or not isinstance(form, dict):
+        return False  # no form → no auto-approval; the normal policy applies
+    kw = policy.keyword_hit(policy._label(el))
+    if kw not in (None, "submit", "send"):
+        return False  # "pay", "delete", "confirm purchase"... still need the user
+    want = _host(c.params.get("submit_url"))
+    page_url = c.ex.current_url() if c.ex is not None and hasattr(c.ex, "current_url") else None
+    if not want or not page_url or _host(page_url) != want:
+        return False
+    action_url = urljoin(page_url, form.get("action") or page_url)
+    return _host(action_url) == want
+
+
+# ---------------------------------------------------------------- pausing
+
+def _pause(c: _Ctx, n: int, thought: str, action: dict, el: dict | None, reason: str | None, kind: str) -> str | None:
+    if kind == "action" and el and hasattr(c.ex, "point_at"):
+        try:
+            c.ex.point_at(el, "Waiting for your approval")
+        except Exception:  # noqa: BLE001
+            pass
+    shot = _shot(c, n)
+    url = title = None
+    try:
+        first = c.last_obs.splitlines()
+        url = next((x[5:] for x in first[:3] if x.startswith("URL: ")), None)
+        title = next((x[7:] for x in first[:3] if x.startswith("TITLE: ")), None)
+    except Exception:  # noqa: BLE001
+        pass
+    resume = c.ex.resume_state() if c.ex else {}
+    if kind == "question":
+        q = str(action.get("question") or "").strip()
+        pending = {"type": "question", "question": q, "reason": "The agent needs an answer from you",
+                   "action": action, "screenshot": shot, "url": url, "title": title, "resume": resume}
+        obs = f"Waiting for your answer: {q}"
+    else:
+        desc = c.ex.descriptor_for(el) if (el and hasattr(c.ex, "descriptor_for")) else None
+        pending = {"type": "action", "action": action, "element": compact(el), "descriptor": desc,
+                   "reason": reason, "screenshot": shot, "url": url, "title": title, "resume": resume,
+                   "summary": f"{prompt.describe_action(action)} on “{(el or {}).get('name') or ''}”".strip()}
+        obs = f"Waiting for your approval: {reason}"
+    store.add_task_step(c.tid, thought, dict(action, approval="requested") if kind == "action" else action, obs, shot)
+    st = _set_status(c.tid, "awaiting_approval", pending=pending)
+    if st == "cancelled":
+        return "cancelled"
+    _activity(c.tid, f"Task #{c.tid} is waiting for you: {reason or pending.get('question')}")
+    return _park(c, pending)
+
+
+def _park(c: _Ctx, pending: dict) -> str | None:
+    """Keep the browser open and wait for approve()/cancel(). None = continue the loop."""
+    sess = c.sess
+    with _lock:
+        sess.status = "awaiting_approval"
+        sess.waiting = True
+        sess.settled.set()
+    deadline = time.monotonic() + _park_seconds()
+    decision = None
+    while decision is None:
+        if sess.cancel.is_set():
+            raise _Stop("cancelled")
+        if sess.stop.is_set():
+            raise _Stop("awaiting_approval")   # resumes by replay on approve()
+        try:
+            decision = sess.inbox.get(timeout=0.25)
+        except queue.Empty:
+            if time.monotonic() >= deadline:
+                with _lock:
+                    try:
+                        decision = sess.inbox.get_nowait()
+                    except queue.Empty:
+                        sess.waiting = False
+                        if _registry.get(sess.task_id) is sess:
+                            del _registry[sess.task_id]
+                        log.info("task %s parked too long; closing its browser (approve() will replay)", c.tid)
+                        raise _Stop("awaiting_approval")
+    if decision.get("shutdown"):
+        raise _Stop("awaiting_approval")
+    with _lock:
+        sess.status = "running"
+    if not decision.get("approved"):
+        raise _Stop(_reject(c.tid, pending, decision.get("note")))
+    if not decision.get("resume", True):
+        _set_status(c.tid, "approved", pending=dict(pending, approved=True, note=decision.get("note")))
+        raise _Stop("approved")
+    _set_status(c.tid, "running")
+    return _apply_decision(c, pending, decision, live=True)
+
+
+def _reject(task_id: int, pending: dict | None, note: str | None) -> str:
+    pending = pending or {}
+    what = pending.get("summary") or pending.get("question") or pending.get("reason") or "the pending step"
+    store.add_task_step(task_id, None, {"type": "user_decision", "approved": False, "note": note},
+                        "You rejected: " + what + (f" — “{note}”" if note else ""), None)
+    _activity(task_id, f"Task #{task_id} rejected" + (f": {note}" if note else ""))
+    res = "You rejected " + (f"“{what}”" if what else "the step") + "; nothing was submitted."
+    if note:
+        res += f" Your note: {note}"
+    return _set_status(task_id, "rejected", result=res)
+
+
+def _apply_decision(c: _Ctx, pending: dict, decision: dict, live: bool) -> str | None:
+    """Perform the approved pending step (or record the answer). None = continue the loop."""
+    note = decision.get("note")
+    n = _next_n(c.tid)
+    if pending.get("type") == "question":
+        answer = (note or "").strip() or "(the user approved without an answer — continue with what you have)"
+        store.add_task_step(c.tid, "The user answered.", {"type": "user_answer", "text": answer}, answer, None)
+        _set_status(c.tid, "running", pending=None)
+        return None
+    if pending.get("type") in REPORT_PENDING:
+        store.add_task_step(c.tid, "You approved the expense report.",
+                            {"type": "user_decision", "approved": True, "of": "report", "note": note},
+                            note or "Approved.", None)
+        _set_status(c.tid, "running", pending=None)
+        return None
+
+    action = dict(pending.get("action") or {})
+    action.pop("approval", None)
+    el = None
+    if action.get("ref") is not None or pending.get("descriptor"):
+        if live and action.get("ref") is not None:
+            # the same page is still open: make sure the element is still there
+            _, elements = c.ex.observe()
+            el = elements.get(action["ref"])
+            if el is None and pending.get("descriptor"):
+                from .executor import match_element
+                el = match_element(pending["descriptor"], elements)
+        else:
+            el = c.ex.find(pending.get("descriptor"))
+        if el is None:
+            msg = ("You approved it, but the element is no longer on the page, so nothing was clicked. "
+                   "The agent will look at the page again.")
+            store.add_task_step(c.tid, "Approved by you.", dict(action, approved=True), msg, _shot(c, n))
+            _set_status(c.tid, "running", pending=None)
+            c.extra = msg
+            return None
+        action["ref"] = el["ref"]
+    elif action.get("type") == "press" and live:
+        el = c.ex.focused()
+    try:
+        result = c.ex.act(action, el, approved=True)
+    except ActionError as e:
+        store.add_task_step(c.tid, "Approved by you.", dict(action, approved=True), f"Error: {e}", _shot(c, n))
+        _set_status(c.tid, "running", pending=None)
+        c.extra = f"The approved action failed: {e}"
+        return None
+    obs = "Approved by you" + (f" (“{note}”)" if note else "") + ". " + result
+    store.add_task_step(c.tid, "Approved by you.", dict(action, approved=True), obs, _shot(c, n))
+    _set_status(c.tid, "running", pending=None)
+    _activity(c.tid, f"Task #{c.tid}: approved step performed")
+    if note:
+        c.extra = f"The user approved the last step and said: {note}"
+    return None

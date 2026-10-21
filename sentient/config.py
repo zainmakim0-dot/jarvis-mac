@@ -55,7 +55,7 @@ DEFAULTS: dict = {
         "max_bytes": 5_000_000,
     },
     # Lookback for the first ingest of each source (days).
-    "lookback_days": 180,
+    "lookback_days": 365,
     "overnight": {
         "window_start": "00:30",   # local time
         "window_end": "06:30",

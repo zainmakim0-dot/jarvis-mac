@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+import time
 
 from . import config
 
@@ -171,13 +172,27 @@ CREATE TABLE IF NOT EXISTS briefings (
 _local = threading.local()
 
 
+_create_lock = threading.Lock()
+
+
 def connect(path=None) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path or config.db_path()), timeout=30, check_same_thread=False)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA synchronous=NORMAL")
-    conn.executescript(SCHEMA)
+    # Switching to WAL and creating the schema can't wait on the busy timeout, so two threads
+    # opening a brand-new database at once would see "database is locked": serialise, and retry
+    # briefly for another process doing the same.
+    with _create_lock:
+        for attempt in range(20):
+            try:
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.executescript(SCHEMA)
+                break
+            except sqlite3.OperationalError as e:
+                if "locked" not in str(e) or attempt == 19:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
     return conn
 
 

@@ -30,6 +30,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .. import config, db, store
+from . import pause
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -37,6 +38,9 @@ CARD_STATUSES = {"new", "seen", "done", "dismissed"}
 MODEL_PROVIDERS = {"ollama", "gemini", "openrouter", "anthropic"}
 CLOUD_KEYS = {"gemini": "GEMINI_API_KEY", "openrouter": "OPENROUTER_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
 FINAL_TASK_STATUSES = {"done", "failed", "cancelled", "rejected"}
+DOUBLETAP_KEYS = {"right_option", "left_option", "right_command", "right_control", "right_shift", "fn"}
+DRAFT_KINDS = {"email", "message", "chat", "other"}
+HEARTBEAT_FRESH_S = 30  # Double Tap's listener touches home()/doubletap.heartbeat every ~10s
 
 
 class Unavailable(Exception):
@@ -107,6 +111,8 @@ def _task(t: dict, with_steps: bool = False) -> dict:
     if isinstance(pending, dict):
         pending = dict(pending)
         pending["screenshot_url"] = _artifact_url(pending.get("screenshot"))
+        if pending.get("report_path"):
+            pending["report_url"] = _artifact_url(pending.get("report_path"))
         t["pending"] = pending
     arts = t.get("artifacts") if isinstance(t.get("artifacts"), list) else []
     t["artifacts"] = [dict(a, url=_artifact_url(a.get("path"))) if isinstance(a, dict)
@@ -246,6 +252,14 @@ def validate_settings_patch(patch: Any, defaults: dict | None = None, path: str 
             raise ValueError("server.host must stay on this Mac (127.0.0.1)")
         if key == "server.port" and not (1024 <= v <= 65535):
             raise ValueError("server.port must be between 1024 and 65535")
+        if key == "doubletap.key" and v not in DOUBLETAP_KEYS:
+            raise ValueError("doubletap.key must be one of " + ", ".join(sorted(DOUBLETAP_KEYS)))
+        if key == "doubletap.model_role" and v not in ("fast", "smart", "agent"):
+            raise ValueError("doubletap.model_role must be fast, smart or agent")
+        if key == "doubletap.interval_ms" and not (150 <= v <= 1500):
+            raise ValueError("doubletap.interval_ms must be between 150 and 1500")
+        if key == "overnight.min_idle_minutes" and v > 240:
+            raise ValueError("overnight.min_idle_minutes must be 240 or less")
 
 
 def _type_name(d: Any) -> str:
@@ -258,6 +272,67 @@ def _type_name(d: Any) -> str:
     if isinstance(d, list):
         return "a list of strings"
     return type(d).__name__
+
+
+# ---------------------------------------------------------------- Double Tap helpers
+
+def make_context(cls: Any, values: dict) -> Any:
+    """Build a doubletap Context from the dashboard's "try it" box, whatever fields it declares."""
+    import dataclasses
+    import inspect
+    base = {"app": "Sentient", "bundle_id": "", "window_title": "Double Tap: try it", "selected_text": "",
+            "field_text": "", "before_cursor": "", "recipient": "", "thread_text": "", "kind": "other"}
+    base.update(values)
+    if dataclasses.is_dataclass(cls):
+        fields = dataclasses.fields(cls)
+        names = {f.name for f in fields}
+        for f in fields:  # unknown required fields get None rather than a TypeError
+            if f.name not in base and f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING:
+                base[f.name] = None
+    else:
+        try:
+            names = set(inspect.signature(cls).parameters)
+        except (TypeError, ValueError):
+            names = set(base)
+    return cls(**{k: v for k, v in base.items() if k in names})
+
+
+def heartbeat_path() -> Path:
+    return config.home() / "doubletap.heartbeat"
+
+
+def heartbeat_age() -> float | None:
+    """Seconds since the Double Tap listener last checked in (None if it never has)."""
+    try:
+        return max(0.0, time.time() - heartbeat_path().stat().st_mtime)
+    except OSError:
+        return None
+
+
+def _accessibility_trusted() -> tuple[bool | None, str]:
+    try:
+        from ApplicationServices import AXIsProcessTrusted  # type: ignore
+    except Exception:  # noqa: BLE001
+        return None, "Couldn't check (ApplicationServices unavailable)"
+    try:
+        ok = bool(AXIsProcessTrusted())
+    except Exception as e:  # noqa: BLE001
+        return None, f"Couldn't check: {e}"
+    return ok, "Granted" if ok else "Not granted"
+
+
+def _module_available(name: str) -> tuple[bool, str | None]:
+    import importlib
+    import sys
+    if name in sys.modules:
+        return (sys.modules[name] is not None), (None if sys.modules[name] is not None else f"{name} is missing")
+    try:
+        importlib.import_module(name)
+        return True, None
+    except ImportError as e:
+        return False, f"Double Tap is not installed yet ({e})"
+    except Exception as e:  # noqa: BLE001
+        return False, f"Double Tap failed to load: {e}"
 
 
 # ---------------------------------------------------------------- app
@@ -304,6 +379,10 @@ def create_app(port: int | None = None) -> FastAPI:
     @app.exception_handler(Unavailable)
     async def _on_unavailable(request: Request, exc: Unavailable):
         return JSONResponse({"error": str(exc)}, 503)
+
+    @app.exception_handler(Exception)
+    async def _on_error(request: Request, exc: Exception):
+        return JSONResponse({"error": f"Something went wrong: {type(exc).__name__}: {exc}"}, 500)
 
     @app.exception_handler(StarletteHTTPException)
     async def _on_http(request: Request, exc: StarletteHTTPException):
@@ -390,6 +469,7 @@ def create_app(port: int | None = None) -> FastAPI:
             "last_run": store.last_run(),
             "run_active": runs.running(),
             "overnight": s["overnight"],
+            "paused": pause.is_paused(),
             "name": prof.get("name") or prof.get("full_name") or prof.get("first_name"),
         }
         if full:
@@ -586,7 +666,10 @@ def create_app(port: int | None = None) -> FastAPI:
             if kind not in wf:
                 raise HTTPException(400, f"Unknown workflow: {kind!r}")
             from ..agent.workflows import create_workflow_task
-            tid = create_workflow_task(kind, params, None)
+            try:
+                tid = create_workflow_task(kind, params, None)
+            except (KeyError, ValueError) as e:
+                raise HTTPException(400, f"Can't create that task: {e}") from e
             if body.get("start", True):
                 from ..agent.runner import start_task
                 start_task(tid)
@@ -606,7 +689,7 @@ def create_app(port: int | None = None) -> FastAPI:
         note = body.get("note")
         note = str(note).strip() if note not in (None, "") else None
         try:
-            from ..agent import runner
+            from ..agent.runner import approve as runner_approve
         except ImportError as e:
             raise _unavailable("The agent", e) from e
         # approve() may resume the task and run until the next pause; don't hold the request open.
@@ -615,7 +698,7 @@ def create_app(port: int | None = None) -> FastAPI:
 
         def target():
             try:
-                box["status"] = runner.approve(task_id, body["approved"], note)
+                box["status"] = runner_approve(task_id, body["approved"], note)
             except Exception as e:  # noqa: BLE001
                 box["error"] = e
             finally:
@@ -739,6 +822,19 @@ def create_app(port: int | None = None) -> FastAPI:
         res = _call("The launch agent", run)
         return {"result": res, "launchd": _launchd()}
 
+    @app.get("/api/overnight/pause")
+    def get_pause():
+        return {"paused": pause.is_paused(), "info": pause.paused_info()}
+
+    @app.post("/api/overnight/pause")
+    async def set_pause(request: Request):
+        body = await _body(request)
+        if not isinstance(body.get("paused"), bool):
+            raise HTTPException(400, "paused must be true or false")
+        pause.set_paused(body["paused"], by="dashboard")
+        store.log_activity("overnight", "Paused overnight runs" if body["paused"] else "Resumed overnight runs")
+        return {"paused": pause.is_paused(), "info": pause.paused_info()}
+
     @app.get("/api/runs")
     def list_runs(limit: int = 20):
         return {"runs": store.rows("SELECT id,kind,started,finished,status,stats FROM runs ORDER BY started DESC"
@@ -763,6 +859,139 @@ def create_app(port: int | None = None) -> FastAPI:
     @app.get("/api/activity")
     def activity(limit: int = 60):
         return {"activity": store.activity(max(1, min(limit, 500)))}
+
+    # ------------------------------------------------------------ Double Tap
+
+    @app.post("/api/draft")
+    async def draft(request: Request):
+        body = await _body(request)
+        thread = body.get("thread")
+        if not isinstance(thread, str) or not thread.strip():
+            raise HTTPException(400, "Paste the message you want to reply to")
+        if len(thread) > 20000:
+            raise HTTPException(400, "That message is too long (20,000 characters at most)")
+        opt = {}
+        for k in ("recipient", "kind", "instructions", "field_text"):
+            v = body.get(k)
+            if v is not None and not isinstance(v, str):
+                raise HTTPException(400, f"{k} must be text")
+            opt[k] = (v or "").strip()
+        kind = opt["kind"] or "message"
+        if kind not in DRAFT_KINDS:
+            raise HTTPException(400, "kind must be one of " + ", ".join(sorted(DRAFT_KINDS)))
+        from starlette.concurrency import run_in_threadpool
+
+        def run():
+            from ..doubletap.context import Context
+            from ..doubletap.draft import draft_reply
+            ctx = make_context(Context, {"thread_text": thread.strip(), "recipient": opt["recipient"],
+                                         "kind": kind, "field_text": opt["field_text"],
+                                         "before_cursor": opt["field_text"], "already_typed": opt["field_text"]})
+            try:
+                return draft_reply(ctx, opt["instructions"] or None)
+            finally:
+                db.reset_thread_connection()
+
+        res = await run_in_threadpool(_call, "Double Tap", run)
+        if not isinstance(res, dict):
+            res = {"text": str(res)}
+        return res
+
+    def _voice():
+        import importlib
+        return importlib.import_module("sentient.doubletap.voice")
+
+    def _voice_out(vp: Any) -> dict:
+        vp = vp if isinstance(vp, dict) else {}
+        return {"profile": vp, "notes": vp.get("notes") or ""}
+
+    @app.get("/api/voice")
+    async def get_voice():
+        from starlette.concurrency import run_in_threadpool
+
+        def run():
+            try:
+                return _voice().voice_profile()
+            finally:
+                db.reset_thread_connection()
+
+        return _voice_out(await run_in_threadpool(_call, "Your voice profile", run))
+
+    @app.post("/api/voice/rebuild")
+    async def rebuild_voice():
+        from starlette.concurrency import run_in_threadpool
+
+        def run():
+            try:
+                return _voice().build_voice_profile()
+            finally:
+                db.reset_thread_connection()
+
+        vp = await run_in_threadpool(_call, "Your voice profile", run)
+        store.log_activity("doubletap", "Rebuilt the Double Tap voice profile")
+        return _voice_out(vp)
+
+    @app.put("/api/voice/notes")
+    async def put_voice_notes(request: Request):
+        body = await _body(request)
+        notes = body.get("notes")
+        if not isinstance(notes, str):
+            raise HTTPException(400, "notes must be text")
+        if len(notes) > 4000:
+            raise HTTPException(400, "Notes are limited to 4,000 characters")
+        notes = notes.strip()
+        from starlette.concurrency import run_in_threadpool
+
+        def run():
+            voice = _voice()
+            try:
+                if callable(getattr(voice, "set_notes", None)):
+                    voice.set_notes(notes)
+                else:  # contract: notes live in home()/voice.json under "notes"
+                    p = config.home() / "voice.json"
+                    try:
+                        data = json.loads(p.read_text()) if p.exists() else {}
+                    except (OSError, json.JSONDecodeError):
+                        data = {}
+                    data = data if isinstance(data, dict) else {}
+                    data["notes"] = notes
+                    p.write_text(json.dumps(data, indent=2))
+                return voice.voice_profile()
+            finally:
+                db.reset_thread_connection()
+
+        vp = await run_in_threadpool(_call, "Your voice profile", run)
+        return _voice_out(vp)
+
+    @app.get("/api/doubletap/status")
+    def doubletap_status():
+        s = config.load_settings()
+        dt = s.get("doubletap", {})
+        acc_ok, acc_detail = None, ""
+        perms = perms_cache.get(_permissions)
+        for p in perms.get("items") or []:
+            if isinstance(p, dict) and p.get("key") == "accessibility":
+                acc_ok, acc_detail = bool(p.get("ok")), p.get("detail") or ""
+                break
+        else:
+            acc_ok, acc_detail = _accessibility_trusted()
+        age = heartbeat_age()
+        available, reason = _module_available("sentient.doubletap.draft")
+        return {
+            "enabled": bool(dt.get("enabled")),
+            "key": dt.get("key"),
+            "interval_ms": dt.get("interval_ms"),
+            "confirm": dt.get("confirm"),
+            "model_role": dt.get("model_role"),
+            "accessibility": acc_ok,
+            "accessibility_detail": acc_detail,
+            "accessibility_url": "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+            "listener_running": age is not None and age <= HEARTBEAT_FRESH_S,
+            "heartbeat_age": age,
+            "available": available,
+            "unavailable_reason": reason,
+            "start_commands": ["sentient menubar", "sentient doubletap"],
+        }
 
     # ------------------------------------------------------------ artifacts
 

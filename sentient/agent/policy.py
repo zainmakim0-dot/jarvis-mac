@@ -9,9 +9,16 @@ Rules (deliberately conservative, cheap and explainable):
 - Clicking a submit button of a POST form (it sends data somewhere), unless its label is plainly
   navigational ("Next", "Continue", "Search"...), or of any form whose action URL looks like a
   checkout / payment / confirmation endpoint.
-- Plain links only navigate, so they are judged by where they go (the URL), not their label.
-- Pressing Enter inside a form is judged as clicking that form's submit button.
-- goto(url) to a checkout / payment / confirm URL.
+- Links are judged by their label (a link labelled "Buy now" / "Cancel subscription" is gated
+  even if its href looks harmless — sites often handle it in JS) and by where they go: a URL
+  whose path/query looks like checkout / payment / confirmation, or that contains an approval
+  keyword (/buy, /book, /subscription/cancel, ?action=submit). Plain navigational links
+  ("Next", "View details", "Sign up") stay ungated so the agent can move through flows.
+- Pressing a key that activates a focused button-like element or link (Enter/Return/
+  NumpadEnter/Space) is judged exactly like clicking it; Enter inside a form field is judged
+  as clicking that form's submit button.
+- goto(url) to a URL that looks consequential by the same URL rules.
+- Desktop (native app) elements: any Return/Enter press, with or without modifiers, needs approval.
 
 `element` is the observation dict for the target (web: role, name, type, value, href, submit,
 form={method, action, submit_name}; desktop: role, name, value). It may be None.
@@ -19,6 +26,7 @@ form={method, action, submit_name}; desktop: role, name, value). It may be None.
 from __future__ import annotations
 
 import re
+from urllib.parse import unquote
 
 from .. import config
 
@@ -30,6 +38,65 @@ SAFE_LABELS = re.compile(
     r"^\s*(next|continue|go|search|find|filter|apply|sort|back|previous|prev|view|show|see|select|choose|"
     r"sign in|log in|login|check availability|update|refresh|add|save draft|preview|review)\b", re.I)
 SAFE_PHRASES = ("sign in", "log in", "sign-in", "login")
+# Extra phrases excused for links / URLs only: following a "Sign up" link just opens a form
+# (submitting that form is still gated by the POST-form rule).
+LINK_SAFE_PHRASES = ("sign up", "sign-up")
+BUTTON_TYPES = ("submit", "button", "image", "reset")
+ACTIVATE_BASES = {"Enter", "NumpadEnter", "Space"}   # base keys that activate a focused control / submit a form
+
+_KEY_NAMES = {
+    "enter": "Enter", "return": "Enter", "numpadenter": "NumpadEnter", "kpenter": "NumpadEnter",
+    "space": "Space", "spacebar": "Space", "tab": "Tab", "escape": "Escape", "esc": "Escape",
+    "backspace": "Backspace", "delete": "Delete", "del": "Delete", "insert": "Insert",
+    "up": "ArrowUp", "down": "ArrowDown", "left": "ArrowLeft", "right": "ArrowRight",
+    "arrowup": "ArrowUp", "arrowdown": "ArrowDown", "arrowleft": "ArrowLeft", "arrowright": "ArrowRight",
+    "pageup": "PageUp", "pagedown": "PageDown", "home": "Home", "end": "End",
+}
+_MOD_NAMES = {"cmd": "Meta", "command": "Meta", "meta": "Meta", "super": "Meta", "win": "Meta",
+              "ctrl": "Control", "control": "Control", "alt": "Alt", "option": "Alt", "opt": "Alt",
+              "shift": "Shift"}
+KNOWN_MODS = {"Meta", "Control", "Alt", "Shift"}
+
+
+def normalize_key(key) -> str:
+    """Canonical Playwright-style key: ' ' → 'Space', 'cmd + return' → 'Meta+Enter', 'spacebar' → 'Space'.
+
+    The web executor presses exactly this string and the policy judges exactly this string.
+    Unknown base keys are returned as given (see is_known_key); empty input → ''.
+    """
+    if key is None:
+        return ""
+    s = str(key)
+    if s and not s.strip():
+        return "Tab" if s == "\t" else ("Enter" if s in ("\n", "\r", "\r\n") else "Space")
+    s = s.strip()
+    if not s:
+        return ""
+    if s == "+":
+        tokens = ["+"]
+    else:
+        tokens = re.split(r"\s*\+\s*", s)
+        if tokens and tokens[-1] == "" and s.endswith("++"):
+            tokens = tokens[:-2] + ["+"]
+        tokens = [t for t in tokens if t != ""] or [""]
+    out = []
+    for i, tok in enumerate(tokens):
+        low = tok.lower()
+        if i < len(tokens) - 1:
+            out.append(_MOD_NAMES.get(low, tok))
+        elif low in _KEY_NAMES:
+            out.append(_KEY_NAMES[low])
+        elif re.fullmatch(r"f([1-9]|1[0-9]|2[0-4])", low):
+            out.append(low.upper())
+        elif len(tok) == 1:
+            out.append(tok)
+        else:
+            out.append(tok[:1].upper() + tok[1:])
+    return "+".join(out)
+
+
+def is_known_key(base: str) -> bool:
+    return bool(base) and (base in set(_KEY_NAMES.values()) or len(base) == 1 or bool(re.fullmatch(r"F\d{1,2}", base)))
 NEVER = {"type", "set_value", "select", "check", "scroll", "wait", "extract", "ask_user", "done", "fail", "hover",
          "focus", "activate", "open_app"}
 
@@ -41,12 +108,12 @@ def _keywords() -> list[str]:
         return [k.lower() for k in config.DEFAULTS["agent"]["approval_keywords"]]
 
 
-def keyword_hit(text: str) -> str | None:
+def keyword_hit(text: str, extra_safe: tuple[str, ...] = ()) -> str | None:
     """The approval keyword found in `text` (as a whole word / phrase), or None."""
     t = " ".join((text or "").lower().replace("_", " ").split())
     if not t:
         return None
-    for phrase in SAFE_PHRASES:
+    for phrase in SAFE_PHRASES + tuple(extra_safe):
         t = t.replace(phrase, " ")
     for kw in _keywords():
         if re.search(r"(?<![a-z0-9])" + re.escape(kw) + r"(?:s|es|ed)?(?![a-z0-9])", t):
@@ -72,10 +139,61 @@ def _quote(el: dict) -> str:
     return f"“{lab[:80]}”"
 
 
+def _url_rest(url: str) -> str:
+    """Path + query + fragment of `url` (the host is dropped: "book.example.com" is not a verb)."""
+    u = (url or "").strip()
+    if "://" in u:
+        rest = u.split("://", 1)[1]
+        return "/" + rest.split("/", 1)[1] if "/" in rest else ""
+    if u.startswith("//"):
+        rest = u[2:]
+        return "/" + rest.split("/", 1)[1] if "/" in rest else ""
+    return u
+
+
+def url_reason(url: str) -> str | None:
+    """Why opening `url` looks consequential, or None."""
+    rest = _url_rest(url)
+    if not rest:
+        return None
+    if CONSEQUENTIAL_URL.search(rest):
+        return "looks like a checkout / payment / confirmation step"
+    words = [w for w in re.split(r"[^a-z0-9]+", unquote(rest).lower()) if w]
+    text = " ".join(words)
+    kw = keyword_hit(text, LINK_SAFE_PHRASES)
+    if not kw:
+        tokens = set(words)
+        for k in _keywords():
+            parts = k.split()
+            # multi-word keywords in any order: /subscription/cancel, /order/place
+            if len(parts) > 1 and all(p in tokens or p + "s" in tokens for p in parts):
+                kw = k
+                break
+    if kw:
+        return f"contains “{kw}”"
+    return None
+
+
 def _is_link(el: dict) -> bool:
     href = (el.get("href") or "").strip()
     return (el.get("role") == "link" or el.get("tag") == "a") and bool(href) and not href.startswith(
         ("javascript:", "#")) and not el.get("submit")
+
+
+def _activatable(el: dict) -> bool:
+    """A focused element that Enter/Space activates like a click (button-ish or a link)."""
+    if not el:
+        return False
+    role = (el.get("role") or "").lower()
+    tag = (el.get("tag") or "").lower()
+    typ = (el.get("type") or "").lower()
+    if role in ("button", "link", "menuitem", "tab", "switch") or tag == "button":
+        return True
+    if tag == "input" and typ in BUTTON_TYPES:
+        return True
+    if el.get("submit"):
+        return True
+    return tag == "a" and bool(el.get("href"))
 
 
 def _form_reason(form: dict | None, label: str, who: str) -> str | None:
@@ -89,7 +207,13 @@ def _form_reason(form: dict | None, label: str, who: str) -> str | None:
     return None
 
 
-def needs_approval(action: dict, element: dict | None) -> str | None:
+def is_desktop(element: dict | None, executor: str | None = None) -> bool:
+    el = element or {}
+    return executor == "desktop" or bool(el.get("ax_role")) or str(el.get("tag") or "").startswith("AX")
+
+
+def needs_approval(action: dict, element: dict | None, executor: str | None = None) -> str | None:
+    """`executor` ("web" | "desktop") is optional; desktop elements are also recognised by their AX role."""
     if not action:
         return None
     kind = (action.get("type") or "").lower()
@@ -99,16 +223,21 @@ def needs_approval(action: dict, element: dict | None) -> str | None:
 
     if kind == "goto":
         url = action.get("url") or ""
-        if CONSEQUENTIAL_URL.search(url.split("://", 1)[-1]):
-            return f"Opening {url} looks like a checkout / payment / confirmation step"
+        why = url_reason(url)
+        if why:
+            return f"Opening {url} looks consequential (the address {why})"
         return None
 
     if kind in ("click", "press_element"):
         label = _label(el)
         if _is_link(el):
             href = el.get("href") or ""
-            if CONSEQUENTIAL_URL.search(href.split("://", 1)[-1]):
-                return f"The link {_quote(el)} goes to {href}, which looks like a checkout / confirmation step"
+            kw = keyword_hit(label, LINK_SAFE_PHRASES)
+            if kw:
+                return f"Clicking the link {_quote(el)} looks consequential (matches “{kw}”)"
+            why = url_reason(href)
+            if why:
+                return f"The link {_quote(el)} goes to {href}, which {why}"
             return None
         kw = keyword_hit(label)
         if kw:
@@ -120,25 +249,39 @@ def needs_approval(action: dict, element: dict | None) -> str | None:
         return None
 
     if kind == "press":
-        key = (action.get("key") or "").lower()
-        if key not in ("enter", "return", "numpadenter", "kpenter"):
-            # desktop shortcuts like cmd+enter / cmd+s can send or save
-            if re.search(r"(cmd|meta|command)\+(enter|return|s|d)$", key):
-                return f"The shortcut {action.get('key')} may send or save something"
-            return None
-        if (el.get("tag") == "textarea") or el.get("role") in ("textarea", "multiline"):
-            return None
+        raw = action.get("key")
+        norm = normalize_key(raw)
+        parts = norm.split("+") if norm else []
+        if norm.endswith("++") or norm == "+":
+            parts = (norm[:-2].split("+") if norm != "+" else []) + ["+"]
+        base = parts[-1] if parts else ""
+        mods = set(parts[:-1])
+        if is_desktop(element, executor) and base in ("Enter", "NumpadEnter"):
+            # in native apps Return sends (Messages, Mail), runs (Terminal) or confirms dialogs
+            return f"Pressing {norm} in a Mac app can send, run or confirm something"
+        if _activatable(el):
+            if base in ACTIVATE_BASES:
+                # Enter/Space (with any modifiers) on a focused button or link activates it: same as clicking it
+                return needs_approval({"type": "click"}, el)
+            if not is_known_key(base) or not mods <= KNOWN_MODS:
+                return f"Pressing an unrecognised key ({raw!r}) on {_quote(el)} might activate it"
+        # shortcuts like cmd+enter / cmd+s / ctrl+enter can send or save
+        if (("Meta" in mods and base.lower() in ("enter", "numpadenter", "s", "d"))
+                or ("Control" in mods and base in ("Enter", "NumpadEnter"))):
+            return f"The shortcut {norm} may send or save something"
+        if base not in ("Enter", "NumpadEnter"):
+            return None  # Space etc. in a text field just types
+        if ((el.get("tag") == "textarea") or el.get("role") in ("textarea", "multiline")) and not (mods - {"Shift"}):
+            return None  # Enter / Shift+Enter in a web textarea is a newline (desktop handled above)
         form = el.get("form")
         if form:
             submit_name = form.get("submit_name") or ""
             kw = keyword_hit(submit_name)
             if kw:
-                return f"Pressing Enter submits the form (its button is “{submit_name}”, matches “{kw}”)"
-            r = _form_reason(form, submit_name, "Pressing Enter")
+                return f"Pressing {norm} submits the form (its button is “{submit_name}”, matches “{kw}”)"
+            r = _form_reason(form, submit_name, f"Pressing {norm}")
             if r:
                 return r
-        elif el.get("role") == "button" or (el.get("type") or "") == "submit":
-            return needs_approval({"type": "click"}, el)
         return None
 
     # unknown action types on an element: judge by its label

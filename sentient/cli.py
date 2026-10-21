@@ -17,7 +17,10 @@
     sentient task approve ID | reject ID
     sentient workflows              list task kinds
     sentient serve                  open the dashboard (http://127.0.0.1:8777)
-    sentient menubar                menu bar icon with Sidekick count
+    sentient menubar                menu bar icon with Sidekick count (also hosts Double Tap)
+    sentient doubletap              Double Tap only: tap right ⌥ twice to draft a reply in your voice
+    sentient draft "their message" [--to NAME] [--kind email|message] [-i "shorter"]
+    sentient voice [--rebuild]      your writing-voice profile (what Double Tap imitates)
     sentient profile [key=value ...]
 """
 from __future__ import annotations
@@ -176,6 +179,26 @@ def cmd_menubar(a) -> None:
     menubar_main()
 
 
+def cmd_doubletap(a) -> None:
+    from .doubletap.app import main as doubletap_main
+    doubletap_main()
+
+
+def cmd_draft(a) -> None:
+    from .doubletap.context import Context
+    from .doubletap.draft import draft_reply
+    thread = " ".join(a.message)
+    ctx = Context(app="cli", recipient=a.to or "", thread_text=thread, kind=a.kind)
+    res = draft_reply(ctx, instructions=a.instructions)
+    print(res["text"])
+    print(f"\n— {res.get('model')} · {res.get('ms')} ms · {res.get('examples_used') or 0} examples of your writing used")
+
+
+def cmd_voice(a) -> None:
+    from .doubletap import voice
+    _print(voice.build_voice_profile() if a.rebuild else voice.voice_profile())
+
+
 def cmd_profile(a) -> None:
     for kv in a.pairs or []:
         k, _, v = kv.partition("=")
@@ -209,6 +232,11 @@ def main(argv: list[str] | None = None) -> None:
     sp.add_argument("target", nargs="?"); sp.add_argument("--param", "-p", action="append"); sp.set_defaults(fn=cmd_task)
     sp = sub.add_parser("serve"); sp.add_argument("--no-open", action="store_true"); sp.set_defaults(fn=cmd_serve)
     sub.add_parser("menubar").set_defaults(fn=cmd_menubar)
+    sub.add_parser("doubletap").set_defaults(fn=cmd_doubletap)
+    sp = sub.add_parser("draft"); sp.add_argument("message", nargs="+"); sp.add_argument("--to")
+    sp.add_argument("--kind", default="message", choices=["email", "message", "chat", "other"])
+    sp.add_argument("-i", "--instructions"); sp.set_defaults(fn=cmd_draft)
+    sp = sub.add_parser("voice"); sp.add_argument("--rebuild", action="store_true"); sp.set_defaults(fn=cmd_voice)
     sp = sub.add_parser("profile"); sp.add_argument("pairs", nargs="*"); sp.set_defaults(fn=cmd_profile)
     a = p.parse_args(argv)
     if not getattr(a, "fn", None):

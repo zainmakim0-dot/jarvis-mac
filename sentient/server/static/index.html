@@ -6,36 +6,39 @@
 <meta name="color-scheme" content="light dark">
 <title>Sentient</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/css/app.css">
-<script type="module" src="/static/js/app.js"></script>
+<link rel="stylesheet" href="/static/app.css">
+<script type="module" src="/static/app.js"></script>
 </head>
 <body>
 <div class="shell">
   <nav class="sidebar" aria-label="Sentient">
     <a class="brand" href="#/today" aria-label="Sentient, Today">
-      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15.5a7 7 0 0 1 14 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M2.5 19h19" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="15.5" r="2.4" fill="currentColor"/></svg>
-      <span>Sentient</span>
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" class="bm-bg"/><path d="M8 20.5a8 8 0 0 1 16 0" fill="none" class="bm-sun" stroke-width="2.4" stroke-linecap="round"/><path d="M5.5 24.5h21" class="bm-line" stroke-width="2.4" stroke-linecap="round"/><circle cx="16" cy="20.5" r="3" class="bm-dot"/></svg>
+      <span class="brand-name">Sentient</span>
     </a>
     <ul class="nav" id="nav"></ul>
     <div class="sidebar-foot">
-      <button class="ask-hint" id="ask-hint" type="button">
-        <span>Ask anything</span><kbd>⌘K</kbd>
+      <button class="ask-hint" id="ask-hint" type="button" title="Ask your knowledge base (⌘K)">
+        <span class="ask-hint-ico" aria-hidden="true"></span><span class="ask-hint-label">Ask anything</span><kbd>⌘K</kbd>
       </button>
-      <p class="privacy-line" id="privacy-line" hidden></p>
+      <p class="privacy-line" id="privacy-line"></p>
     </div>
   </nav>
   <main class="main" id="main" tabindex="-1"></main>
 </div>
-<aside class="sheet" id="sheet" aria-hidden="true" aria-modal="true" role="dialog" aria-labelledby="sheet-title">
+<div class="sheet" id="sheet" aria-hidden="true">
   <div class="sheet-scrim" data-close></div>
-  <div class="sheet-panel">
+  <section class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
     <header class="sheet-head">
-      <h2 id="sheet-title"></h2>
-      <button class="icon-btn" type="button" data-close aria-label="Close"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>
+      <div class="sheet-heading"><h2 id="sheet-title"></h2><p id="sheet-sub"></p></div>
+      <button class="icon-btn" type="button" data-close aria-label="Close"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/></svg></button>
     </header>
     <div class="sheet-body" id="sheet-body"></div>
-  </div>
-</aside>
-<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+  </section>
+</div>
+<div class="lightbox" id="lightbox" aria-hidden="true" role="dialog" aria-modal="true" aria-label="Screenshot">
+  <figure><img id="lightbox-img" alt=""><figcaption id="lightbox-cap"></figcaption></figure>
+</div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
 </body>
 </html>
