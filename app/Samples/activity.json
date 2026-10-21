@@ -1,0 +1,198 @@
+{
+ "activity": [
+  {
+   "id": 14,
+   "ts": 1792623783.1562681,
+   "kind": "task",
+   "message": "Task #2 finished: Filled in the signup form with the user's details and prepared to submit the form. The final step of creating the accoun",
+   "data": {
+    "task_id": 2
+   }
+  },
+  {
+   "id": 13,
+   "ts": 1792623772.047615,
+   "kind": "task",
+   "message": "Approved a step of task #2",
+   "data": {
+    "task_id": 2,
+    "note": null
+   }
+  },
+  {
+   "id": 12,
+   "ts": 1792623771.1920462,
+   "kind": "task",
+   "message": "Task #2: approved step performed",
+   "data": {
+    "task_id": 2
+   }
+  },
+  {
+   "id": 11,
+   "ts": 1792623755.6109629,
+   "kind": "task",
+   "message": "Task #2 is waiting for you: Clicking “Create account” submits a form (it sends your data to the site)",
+   "data": {
+    "task_id": 2
+   }
+  },
+  {
+   "id": 10,
+   "ts": 1792623675.646697,
+   "kind": "task",
+   "message": "Agent started on task #2: Fill form at http://127.0.0.1:49619/signup",
+   "data": {
+    "task_id": 2
+   }
+  },
+  {
+   "id": 9,
+   "ts": 1792623674.804449,
+   "kind": "task",
+   "message": "Task #2 created: Fill form at http://127.0.0.1:49619/signup",
+   "data": {
+    "task_id": 2,
+    "kind": "fill_form"
+   }
+  },
+  {
+   "id": 8,
+   "ts": 1792623104.5701609,
+   "kind": "overnight",
+   "message": "Overnight run #1 finished (110s)",
+   "data": {
+    "run_id": 1,
+    "status": "ok",
+    "stages": {
+     "ingest": "ok",
+     "index": "ok",
+     "extract": "ok",
+     "entities": "ok",
+     "voice": "ok",
+     "sidekick": "ok",
+     "prep": "ok",
+     "briefing": "ok"
+    }
+   }
+  },
+  {
+   "id": 7,
+   "ts": 1792623041.789085,
+   "kind": "sidekick",
+   "message": "Compiled an expense report: Expense report Aug 27 – Sep 30, 2026 — $2,110.14 (8 receipts)",
+   "data": {
+    "task_id": 1
+   }
+  },
+  {
+   "id": 6,
+   "ts": 1792623008.7420201,
+   "kind": "extract",
+   "message": "46 items → 20 facts",
+   "data": {
+    "items": 46,
+    "by_kind": {
+     "task": 3,
+     "delivery": 2,
+     "subscription": 1,
+     "meeting": 14
+    },
+    "llm_calls": 0,
+    "llm_errors": 0,
+    "llm_available": null,
+    "llm_detail": "",
+    "receipts_linked": 8,
+    "seconds": 0.01
+   }
+  },
+  {
+   "id": 5,
+   "ts": 1792623008.734585,
+   "kind": "extract",
+   "message": "50 items → 19 facts",
+   "data": {
+    "items": 50,
+    "by_kind": {
+     "receipt": 3,
+     "meeting": 4,
+     "task": 5,
+     "bill": 2,
+     "subscription": 4,
+     "signature": 1
+    },
+    "llm_calls": 0,
+    "llm_errors": 0,
+    "llm_available": null,
+    "llm_detail": "",
+    "receipts_linked": 8,
+    "seconds": 0.01
+   }
+  },
+  {
+   "id": 4,
+   "ts": 1792623008.721249,
+   "kind": "extract",
+   "message": "50 items → 11 facts",
+   "data": {
+    "items": 50,
+    "by_kind": {
+     "meeting": 5,
+     "flight": 2,
+     "receipt": 2,
+     "hotel": 1,
+     "subscription": 1
+    },
+    "llm_calls": 0,
+    "llm_errors": 0,
+    "llm_available": null,
+    "llm_detail": "",
+    "receipts_linked": 8,
+    "seconds": 0.01
+   }
+  },
+  {
+   "id": 3,
+   "ts": 1792623008.7064111,
+   "kind": "extract",
+   "message": "50 items → 16 facts",
+   "data": {
+    "items": 50,
+    "by_kind": {
+     "receipt": 8,
+     "flight": 2,
+     "hotel": 2,
+     "meeting": 3,
+     "subscription": 1
+    },
+    "llm_calls": 1,
+    "llm_errors": 0,
+    "llm_available": true,
+    "llm_detail": "ollama:qwen2.5:7b",
+    "receipts_linked": 7,
+    "seconds": 10.19
+   }
+  },
+  {
+   "id": 2,
+   "ts": 1792622994.9904609,
+   "kind": "ingest",
+   "message": "demo: 196 new, 0 updated",
+   "data": {
+    "new": 196,
+    "updated": 0,
+    "status": "ok",
+    "detail": "196 items"
+   }
+  },
+  {
+   "id": 1,
+   "ts": 1792622994.951173,
+   "kind": "overnight",
+   "message": "Overnight run #1 started",
+   "data": {
+    "run_id": 1
+   }
+  }
+ ]
+}

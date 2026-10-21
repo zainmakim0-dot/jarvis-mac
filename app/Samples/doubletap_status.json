@@ -1,0 +1,19 @@
+{
+ "enabled": true,
+ "key": "right_option",
+ "interval_ms": 350,
+ "confirm": true,
+ "model_role": "smart",
+ "accessibility": true,
+ "accessibility_detail": "granted to Terminal",
+ "accessibility_url": "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+ "listener_running": true,
+ "heartbeat_age": 4.52019190788269,
+ "available": true,
+ "unavailable_reason": null,
+ "start_commands": [
+  "the Sentient menu bar app",
+  "sentient backend",
+  "sentient doubletap"
+ ]
+}

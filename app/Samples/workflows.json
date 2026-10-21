@@ -1,0 +1,61 @@
+{
+ "workflows": [
+  {
+   "kind": "fill_form",
+   "title": "Fill in a form",
+   "description": "Open a web form and fill it with your details; you approve the submit.",
+   "params": [
+    "url",
+    "instructions"
+   ]
+  },
+  {
+   "kind": "book_travel",
+   "title": "Book travel",
+   "description": "Find and prepare a hotel booking for your dates; you approve the booking.",
+   "params": [
+    "destination",
+    "check_in",
+    "check_out",
+    "url",
+    "notes"
+   ]
+  },
+  {
+   "kind": "cancel_subscription",
+   "title": "Cancel a subscription",
+   "description": "Go to the service's account page and get the cancellation ready; you approve it.",
+   "params": [
+    "service",
+    "manage_url"
+   ]
+  },
+  {
+   "kind": "expense_report",
+   "title": "Submit an expense report",
+   "description": "Review a compiled expense report; if a submit URL is set, Sentient files it after you approve.",
+   "params": [
+    "report_path",
+    "submit_url"
+   ]
+  },
+  {
+   "kind": "custom",
+   "title": "Do something on the web",
+   "description": "Any goal in the browser. Consequential steps still wait for you.",
+   "params": [
+    "goal",
+    "url"
+   ]
+  },
+  {
+   "kind": "desktop",
+   "title": "Do something in a Mac app",
+   "description": "Operate a native app through Accessibility (needs Accessibility permission).",
+   "params": [
+    "app",
+    "goal"
+   ]
+  }
+ ]
+}

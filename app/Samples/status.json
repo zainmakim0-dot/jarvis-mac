@@ -1,0 +1,264 @@
+{
+ "now": 1792624648.691357,
+ "home": "~/Library/Application Support/Sentient",
+ "counts": {
+  "items": 196,
+  "indexed": 196,
+  "chunks": 196,
+  "extractions": 66,
+  "people": 17,
+  "by_kind": {
+   "email": 99,
+   "event": 45,
+   "file": 3,
+   "message": 35,
+   "note": 12,
+   "screenshot": 2
+  },
+  "cards_open": 13,
+  "approvals": 1,
+  "tasks_active": 0
+ },
+ "allow_cloud": false,
+ "last_run": {
+  "id": 1,
+  "kind": "overnight",
+  "started": 1792622994.951124,
+  "finished": 1792623104.569581,
+  "status": "ok",
+  "stats": {
+   "stages": {
+    "ingest": {
+     "new": 196,
+     "updated": 0,
+     "sources": {
+      "demo": "ok"
+     },
+     "errors": [],
+     "seconds": 0.04,
+     "status": "ok"
+    },
+    "index": {
+     "items": 196,
+     "chunks": 196,
+     "pending": 0,
+     "seconds": 3.51,
+     "status": "ok"
+    },
+    "extract": {
+     "items": 196,
+     "extractions": 66,
+     "pending": 0,
+     "seconds": 10.25,
+     "status": "ok"
+    },
+    "entities": {
+     "entities": 22,
+     "people": 17,
+     "profile_keys": 22,
+     "seconds": 0.01,
+     "status": "ok"
+    },
+    "voice": {
+     "built": true,
+     "samples": {
+      "email": 28,
+      "message": 57
+     },
+     "guide": "llm",
+     "seconds": 32.87,
+     "status": "ok"
+    },
+    "sidekick": {
+     "cards": 13,
+     "open": {
+      "task": 2,
+      "digest": 1,
+      "meeting_prep": 3,
+      "subscription": 5,
+      "travel": 1,
+      "expense": 1
+     },
+     "errors": [],
+     "seconds": 0.17,
+     "status": "ok"
+    },
+    "prep": {
+     "briefs": 3,
+     "seconds": 39.25,
+     "status": "ok"
+    },
+    "briefing": {
+     "chars": 2275,
+     "seconds": 23.53,
+     "status": "ok"
+    }
+   },
+   "seconds": 109.62,
+   "items": 196,
+   "cards_open": 13
+  }
+ },
+ "run_active": false,
+ "overnight": {
+  "window_start": "00:30",
+  "window_end": "06:30",
+  "require_ac_power": true,
+  "min_idle_minutes": 10,
+  "check_every_minutes": 15
+ },
+ "paused": false,
+ "name": "Maya Chen",
+ "sources": [
+  {
+   "name": "mail",
+   "enabled": false,
+   "status": null,
+   "detail": null,
+   "last_run": null,
+   "last_ok": null,
+   "items": 0
+  },
+  {
+   "name": "messages",
+   "enabled": false,
+   "status": null,
+   "detail": null,
+   "last_run": null,
+   "last_ok": null,
+   "items": 0
+  },
+  {
+   "name": "notes",
+   "enabled": false,
+   "status": null,
+   "detail": null,
+   "last_run": null,
+   "last_ok": null,
+   "items": 0
+  },
+  {
+   "name": "calendar",
+   "enabled": false,
+   "status": null,
+   "detail": null,
+   "last_run": null,
+   "last_ok": null,
+   "items": 0
+  },
+  {
+   "name": "files",
+   "enabled": false,
+   "status": null,
+   "detail": null,
+   "last_run": null,
+   "last_ok": null,
+   "items": 0
+  },
+  {
+   "name": "screenshots",
+   "enabled": false,
+   "status": null,
+   "detail": null,
+   "last_run": null,
+   "last_ok": null,
+   "items": 0
+  },
+  {
+   "name": "demo",
+   "enabled": true,
+   "status": "ok",
+   "detail": "196 items",
+   "last_run": 1792622994.963559,
+   "last_ok": 1792622994.963559,
+   "items": 196
+  }
+ ],
+ "models": {
+  "fast": {
+   "id": "ollama:qwen2.5:7b",
+   "ok": true,
+   "detail": "ollama:qwen2.5:7b",
+   "cloud": false
+  },
+  "smart": {
+   "id": "ollama:qwen2.5:14b",
+   "ok": true,
+   "detail": "ollama:qwen2.5:14b",
+   "cloud": false
+  },
+  "agent": {
+   "id": "ollama:qwen2.5:14b",
+   "ok": true,
+   "detail": "ollama:qwen2.5:14b",
+   "cloud": false
+  },
+  "embed": {
+   "id": "ollama:nomic-embed-text",
+   "ok": true,
+   "detail": "ollama:nomic-embed-text",
+   "cloud": false
+  }
+ },
+ "permissions": [
+  {
+   "key": "full_disk_access",
+   "name": "Full Disk Access (Mail, Messages)",
+   "ok": true,
+   "status": "granted",
+   "detail": "granted to Terminal",
+   "settings_url": "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+  },
+  {
+   "key": "accessibility",
+   "name": "Accessibility (Double Tap, desktop agent)",
+   "ok": true,
+   "status": "granted",
+   "detail": "granted to Terminal",
+   "settings_url": "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+  },
+  {
+   "key": "screen_recording",
+   "name": "Screen Recording (agent screenshots)",
+   "ok": true,
+   "status": "granted",
+   "detail": "granted to Terminal",
+   "settings_url": "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+  },
+  {
+   "key": "calendars",
+   "name": "Calendars",
+   "ok": false,
+   "status": "unknown",
+   "detail": "not asked yet — Sentient asks the first time it reads your calendar",
+   "settings_url": "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
+  },
+  {
+   "key": "automation_notes",
+   "name": "Automation → Notes",
+   "ok": true,
+   "status": "granted",
+   "detail": "Terminal may read Notes",
+   "settings_url": "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"
+  },
+  {
+   "key": "ollama",
+   "name": "Ollama (on-device models)",
+   "ok": true,
+   "status": "granted",
+   "detail": "running with 5 models",
+   "settings_url": "https://ollama.com/download"
+  }
+ ],
+ "permissions_error": null,
+ "launchd": {
+  "ok": true,
+  "label": "com.sentient.daemon",
+  "path": "/Users/maya/Library/LaunchAgents/com.sentient.daemon.plist",
+  "installed": false,
+  "loaded": false,
+  "pid": null,
+  "state": null,
+  "program": null
+ }
+}

@@ -455,6 +455,7 @@ def create_app(port: int | None = None) -> FastAPI:
             "people": one("SELECT COUNT(*) n FROM entities WHERE kind='person'"),
             "by_kind": {r["kind"]: r["n"] for r in store.rows("SELECT kind, COUNT(*) n FROM items GROUP BY kind")},
             "cards_open": one("SELECT COUNT(*) n FROM cards WHERE status IN ('new','seen')"),
+            "cards_new": one("SELECT COUNT(*) n FROM cards WHERE status='new'"),
             "approvals": one("SELECT COUNT(*) n FROM tasks WHERE status='awaiting_approval'"),
             "tasks_active": one("SELECT COUNT(*) n FROM tasks WHERE status IN ('queued','running','approved')"),
         }

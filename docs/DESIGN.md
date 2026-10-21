@@ -29,7 +29,8 @@ sentient/
   intel/        B  index, search, ask, extract, entities, sidekick, prep, briefing
   overnight/    B  pipeline, scheduler (power/idle/window), launchd
   agent/        C  computer use: runner, web + desktop executors, virtual cursor, workflows, policy
-  server/       D  FastAPI dashboard + static UI + menu bar
+  server/       D  local JSON API (app.py) + headless backend process (backend.py)
+  app/          F  native SwiftUI menu bar app (Sentient.app): the whole user interface
   doubletap/    E  Double Tap: hotkey → read context → draft in your voice → insert
 tests/          each owner adds tests/test_<area>_*.py; conftest gives a tmp home + fake_llm
 ```
@@ -305,3 +306,21 @@ The menu bar app (`server/menubar.py`) calls `doubletap.app.attach()` when
 `settings.doubletap.enabled`, so one process hosts the menu bar icon, the hotkey and the panel.
 Overnight pipeline (B) runs `doubletap.voice.build_voice_profile()` as a stage after entities.
 Nothing typed is sent anywhere; drafts are never sent automatically — you press send.
+
+## F — the menu bar app (replaces the browser dashboard)
+
+The user interface is a native menu bar extra (`app/`, SwiftUI, `swiftc` via `app/build.sh` →
+`~/Applications/Sentient.app`, `LSUIElement`, bundle id `local.sentient`). There is no web UI.
+
+- **Engine supervision**: the app spawns `<repo>/.venv/bin/sentient backend --supervised` (repo path
+  baked into Info.plist `SentientRepo`, env `SENTIENT_APP=1`), waits for `READY 127.0.0.1:<port>`,
+  restarts it with backoff, and SIGTERMs it on quit. Because the engine is the app's child, macOS
+  attributes Full Disk Access / Accessibility / Screen Recording to Sentient.app. `server/backend.py`
+  hosts the API (uvicorn thread), the overnight scheduler (`daemon_loop` thread) and Double Tap (AppKit
+  run loop), and exits if its parent goes away.
+- **Panel**: NSPopover from the status item (400×600): Today, Ask, Tasks, Settings; right-click menu
+  for Run overnight now / Pause / Double Tap / Open at Login / Quit. Badge = approvals, then new cards
+  (`/api/status` → `counts.approvals`, `counts.cards_new`). Notifications for new approvals and the
+  morning "prepared N things".
+- The section-D API above is the contract between the app and the engine (Host + `X-Sentient` guards
+  unchanged). `sentient serve` runs the API alone for development.

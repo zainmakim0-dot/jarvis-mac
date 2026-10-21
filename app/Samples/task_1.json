@@ -1,0 +1,99 @@
+{
+ "id": 1,
+ "kind": "expense_report",
+ "title": "Expense report Aug 27 – Sep 30, 2026 — $2,110.14 (8 receipts)",
+ "params": {
+  "report_path": "~/Library/Application Support/Sentient/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.csv",
+  "report_html": "~/Library/Application Support/Sentient/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.html",
+  "start": "2026-08-27",
+  "end": "2026-09-30",
+  "total": 2110.14,
+  "currency": "USD",
+  "receipt_ids": [
+   1,
+   4,
+   8,
+   9,
+   10,
+   11,
+   13,
+   15
+  ],
+  "receipt_keys": [
+   [
+    12,
+    "signal summit",
+    "2026-08-27",
+    "899.00"
+   ],
+   [
+    13,
+    "southwest airlines",
+    "2026-09-11",
+    "386.96"
+   ],
+   [
+    14,
+    "uber",
+    "2026-09-28",
+    "38.40"
+   ],
+   [
+    15,
+    "salt & ember",
+    "2026-09-28",
+    "86.20"
+   ],
+   [
+    16,
+    "tacoria",
+    "2026-09-29",
+    "18.75"
+   ],
+   [
+    195,
+    "atx yellow cab",
+    "2026-09-29",
+    "27.50"
+   ],
+   [
+    17,
+    "the cedar austin",
+    "2026-09-30",
+    "612.18"
+   ],
+   [
+    18,
+    "uber",
+    "2026-09-30",
+    "41.15"
+   ]
+  ]
+ },
+ "status": "awaiting_approval",
+ "card_id": null,
+ "pending": {
+  "type": "review",
+  "reason": "Review the compiled expense report before it is submitted",
+  "report": "~/Library/Application Support/Sentient/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.html",
+  "screenshot_url": null,
+  "report_path": "~/Library/Application Support/Sentient/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.html",
+  "report_url": "/api/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.html"
+ },
+ "result": "Compiled 8 business receipts from Aug 27 – Sep 30, 2026: $2,110.14 total. Signal Summit $899.00; Southwest Airlines $386.96; Uber $38.40; Salt & Ember $86.20; Tacoria $18.75; ATX Yellow Cab $27.50; The Cedar Austin $612.18; Uber $41.15. No submit URL is set, so approving marks it done.",
+ "artifacts": [
+  {
+   "label": "Expense report",
+   "path": "~/Library/Application Support/Sentient/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.html",
+   "url": "/api/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.html"
+  },
+  {
+   "label": "Expense report (CSV)",
+   "path": "~/Library/Application Support/Sentient/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.csv",
+   "url": "/api/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.csv"
+  }
+ ],
+ "created_at": 1792623041.7881038,
+ "updated_at": 1792623041.78866,
+ "steps": []
+}

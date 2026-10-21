@@ -1,0 +1,263 @@
+{
+ "profile": {
+  "built_at": 1792623041.624691,
+  "user": {
+   "name": "Maya Chen",
+   "first": "Maya",
+   "email": "maya@tessellate.io",
+   "domain": "tessellate.io"
+  },
+  "counts": {
+   "email": 28,
+   "message": 57
+  },
+  "stats": {
+   "email": {
+    "n": 28,
+    "by_recipient_type": {
+     "colleague": 11,
+     "external": 17
+    },
+    "length_words": {
+     "median": 32,
+     "p25": 24,
+     "p75": 38,
+     "p90": 48,
+     "max": 56
+    },
+    "length_chars_median": 172,
+    "greetings": {
+     "all": [
+      {
+       "form": "Hi {name} —",
+       "count": 14,
+       "share": 0.5
+      },
+      {
+       "form": "{name} —",
+       "count": 12,
+       "share": 0.43
+      },
+      {
+       "form": "Hi there —",
+       "count": 2,
+       "share": 0.07
+      }
+     ],
+     "colleague": [
+      {
+       "form": "{name} —",
+       "count": 11,
+       "share": 1.0
+      }
+     ],
+     "external": [
+      {
+       "form": "Hi {name} —",
+       "count": 14,
+       "share": 0.82
+      },
+      {
+       "form": "Hi there —",
+       "count": 2,
+       "share": 0.12
+      },
+      {
+       "form": "{name} —",
+       "count": 1,
+       "share": 0.06
+      }
+     ]
+    },
+    "signoffs": {
+     "all": [
+      {
+       "form": "Best,\nMaya",
+       "count": 14,
+       "share": 0.5
+      },
+      {
+       "form": "– M",
+       "count": 11,
+       "share": 0.39
+      },
+      {
+       "form": "Love,\nMaya",
+       "count": 1,
+       "share": 0.04
+      },
+      {
+       "form": "Maya",
+       "count": 1,
+       "share": 0.04
+      },
+      {
+       "form": "none",
+       "count": 1,
+       "share": 0.04
+      }
+     ],
+     "colleague": [
+      {
+       "form": "– M",
+       "count": 11,
+       "share": 1.0
+      }
+     ],
+     "external": [
+      {
+       "form": "Best,\nMaya",
+       "count": 14,
+       "share": 0.82
+      },
+      {
+       "form": "Love,\nMaya",
+       "count": 1,
+       "share": 0.06
+      },
+      {
+       "form": "Maya",
+       "count": 1,
+       "share": 0.06
+      },
+      {
+       "form": "none",
+       "count": 1,
+       "share": 0.06
+      }
+     ]
+    },
+    "capitalised_start": 1.0,
+    "sentence_case": 0.99,
+    "lowercase_i": 0.0,
+    "punctuation": {
+     "em_dash": 1.0,
+     "exclamation": 0.0,
+     "ellipsis": 0.0,
+     "question": 0.32,
+     "semicolon": 0.11,
+     "exclamations_per_100_words": 0.0,
+     "ends_without_period": 0.04
+    },
+    "emoji": {
+     "rate": 0.0,
+     "top": []
+    },
+    "laughs": [],
+    "contractions": 0.97,
+    "phrases": [
+     {
+      "phrase": "i land",
+      "count": 2
+     },
+     {
+      "phrase": "you want",
+      "count": 2
+     }
+    ],
+    "pattern": {
+     "paragraphs_median": 3,
+     "ends_with_question": 0.0,
+     "uses_bullets": 0.18,
+     "single_line": 0.0
+    }
+   },
+   "message": {
+    "n": 57,
+    "by_recipient_type": {
+     "message": 57
+    },
+    "length_words": {
+     "median": 5,
+     "p25": 3,
+     "p75": 9,
+     "p90": 11,
+     "max": 19
+    },
+    "length_chars_median": 30,
+    "greetings": {
+     "all": [
+      {
+       "form": "none",
+       "count": 57,
+       "share": 1.0
+      }
+     ],
+     "message": [
+      {
+       "form": "none",
+       "count": 57,
+       "share": 1.0
+      }
+     ]
+    },
+    "signoffs": {
+     "all": [
+      {
+       "form": "none",
+       "count": 57,
+       "share": 1.0
+      }
+     ],
+     "message": [
+      {
+       "form": "none",
+       "count": 57,
+       "share": 1.0
+      }
+     ]
+    },
+    "capitalised_start": 0.0,
+    "sentence_case": 0.0,
+    "lowercase_i": 1.0,
+    "punctuation": {
+     "em_dash": 0.0,
+     "exclamation": 0.0,
+     "ellipsis": 0.0,
+     "question": 0.11,
+     "semicolon": 0.0,
+     "exclamations_per_100_words": 0.0,
+     "ends_without_period": 0.67
+    },
+    "emoji": {
+     "rate": 0.4,
+     "top": [
+      "❤️",
+      "😅",
+      "🧗‍♀️",
+      "🙏",
+      "👍",
+      "😍"
+     ]
+    },
+    "laughs": [
+     {
+      "form": "lol",
+      "count": 5
+     },
+     {
+      "form": "haha",
+      "count": 1
+     }
+    ],
+    "contractions": 0.93,
+    "phrases": [],
+    "pattern": {
+     "paragraphs_median": 1,
+     "ends_with_question": 0.09,
+     "uses_bullets": 0.0,
+     "single_line": 0.98,
+     "lines_per_burst": 1.02,
+     "multi_message_bursts": 0.02
+    }
+   }
+  },
+  "guide": "Tone and habits:\n- Emails to colleagues are concise and businesslike, often starting with a direct statement of purpose. She uses brief lists to organize multiple points efficiently, e.g., \"For tomorrow: v3 scope lock, the PM hiring loop, and Daniel's security questions.\"\n- Emails to external contacts are friendly and professional, often beginning with a greeting and addressing specific questions or requests directly, e.g., \"Good questions, both.\"\n- Text messages are casual and affectionate, frequently using emojis and abbreviations for brevity, e.g., \"yay. i'll book the rental car for bishop by sunday ty ❤️\"\n- She uses \"– M\" or \"Best,\" as sign-offs in emails, and \"ty ❤️\" in texts to express gratitude and warmth.\n- Maya often says yes with enthusiasm and includes helpful details, e.g., \"Yes — count us both in. I'll handle food if you grab the site.\"\n- She proposes next steps clearly and directly, often specifying times and locations, e.g., \"Thursday Oct 22 at 2pm works if you're in the city.\"\n- Maya frequently uses phrases like \"Quick update:\" and \"Quick recap:\" to introduce brief summaries or updates.\n- She never declines or pushes back in the samples provided; her responses are always accommodating and positive.\n- Maya avoids unnecessary elaboration and gets straight to the point, whether it’s answering questions or providing updates.\n\nMeasured habits:\n- Email: usually 24–38 words (median 32); to colleagues: opens with “{name} —” (100%), signs off “– M” (100%); to external people: opens with “Hi {name} —” (82%), signs off “Best, / Maya” (82%); starts with a capital letter; uses em dashes (—) a lot; rarely uses exclamation marks; almost never uses emoji; uses contractions; characteristic phrases: “i land”, “you want”.\n- Texts/chat: usually 3–9 words (median 5); no greeting (100%), no sign-off (100%); mostly lowercase; rarely uses exclamation marks; often leaves off the final full stop; emoji in 40% (❤️ 😅 🧗‍♀️ 🙏); laughs with “lol”; uses contractions.",
+  "guide_source": "llm",
+  "stats_guide": "How Maya writes (from 85 of their own messages):\n- Email: usually 24–38 words (median 32); to colleagues: opens with “{name} —” (100%), signs off “– M” (100%); to external people: opens with “Hi {name} —” (82%), signs off “Best, / Maya” (82%); starts with a capital letter; uses em dashes (—) a lot; rarely uses exclamation marks; almost never uses emoji; uses contractions; characteristic phrases: “i land”, “you want”.\n- Texts/chat: usually 3–9 words (median 5); no greeting (100%), no sign-off (100%); mostly lowercase; rarely uses exclamation marks; often leaves off the final full stop; emoji in 40% (❤️ 😅 🧗‍♀️ 🙏); laughs with “lol”; uses contractions.",
+  "model": "ollama:qwen2.5:14b",
+  "notes": "",
+  "build_ms": 32864
+ },
+ "notes": ""
+}

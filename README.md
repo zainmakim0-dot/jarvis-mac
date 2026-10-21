@@ -14,51 +14,57 @@ local models (Ollama on Apple Silicon). Nothing leaves the Mac unless you turn c
 
 ## Quick start
 
+Sentient lives in your menu bar, to the right of the notch — no Dock icon, no windows, no browser.
+Click the sun-on-the-horizon icon for **Today** (briefing + Sidekick cards), **Ask**, **Tasks**
+(approvals) and **Settings**. Right-click it for Run overnight now, Pause, Double Tap and Quit.
+
 Needs: macOS on Apple Silicon, [Ollama](https://ollama.com) with
-`ollama pull qwen2.5:14b qwen2.5:7b nomic-embed-text`, Google Chrome, and
-[uv](https://docs.astral.sh/uv/).
+`ollama pull qwen2.5:14b qwen2.5:7b nomic-embed-text`, Google Chrome, [uv](https://docs.astral.sh/uv/),
+and the Xcode Command Line Tools.
 
 ```bash
 cd ~/sentient
 uv sync
-uv run playwright install chromium   # fallback browser for the agent
-
-uv run sentient demo        # try it on a synthetic persona (Maya Chen) — ~2 min
-uv run sentient serve       # dashboard at http://127.0.0.1:8777
+app/build.sh --run        # builds ~/Applications/Sentient.app and starts it
 ```
 
-Use your own data instead of the demo:
+The app starts the engine (`sentient backend`) itself and stops it when you quit. With no data yet,
+the panel offers **Run the demo** (a synthetic persona, Maya Chen) — or point it at your own life:
 
-```bash
-uv run sentient permissions          # what to grant in System Settings (Full Disk Access, Accessibility…)
-uv run sentient overnight --force    # build your knowledge base now (first run can take a while)
-uv run sentient install-agent        # from now on, run overnight automatically (LaunchAgent)
-uv run sentient menubar              # menu bar icon + Double Tap hotkey
-```
+1. Open Sentient → Settings → Permissions and grant **Sentient** Full Disk Access (Mail, Messages)
+   and Accessibility (Double Tap, Mac-app tasks). Permissions belong to the app, not Terminal.
+2. Settings → Knowledge: switch your sources on (the demo switches them off), then **Run now**.
+3. Turn on **Open at Login** (right-click menu). From then on it builds overnight while charging.
 
-Re-enable real sources after the demo from the dashboard (Knowledge → sources), since `sentient demo`
-switches them off. Data lives in `~/Library/Application Support/Sentient` (override with `SENTIENT_HOME`).
+Data lives in `~/Library/Application Support/Sentient` (override with `SENTIENT_HOME`).
 
 ## Commands
 
+Everything is also available from the terminal:
+
 ```
 sentient status | permissions | demo | ingest [-s SOURCE] | overnight [--force]
-sentient daemon | install-agent | uninstall-agent
+sentient backend | daemon | install-agent | uninstall-agent   (headless use without the app)
 sentient ask "question" | search "query" | cards | briefing
 sentient task new KIND -p key=value … | task run ID | task approve ID | task reject ID | workflows
-sentient serve | menubar | doubletap | draft "their message" [--to NAME] | voice [--rebuild]
+sentient doubletap | draft "their message" [--to NAME] | voice [--rebuild]
 sentient profile [key=value …]
 ```
+
+App flags: `Sentient.app/Contents/MacOS/Sentient --selftest [--full]` checks it against the running
+engine; `--snapshot DIR [--sample]` renders every panel section to PNGs. `sentient://today`,
+`sentient://ask?q=…`, `sentient://tasks`, `sentient://settings` open the panel from scripts/Shortcuts.
 
 ## Privacy and safety
 
 - Local models by default; cloud providers are refused unless `allow_cloud` is on (Settings), and
   then only for the role you point at one.
 - Sources are opened read-only; Sentient never modifies your mail, messages, notes or files.
-- The dashboard listens on 127.0.0.1 only, checks the Host header and requires a custom header on
-  every state-changing request.
-- The agent's browser can only open http(s) pages, can never reach the Sentient dashboard, and can
-  only reach this Mac / your local network when you started the task on that address yourself.
+- The engine's API (what the menu bar app talks to) listens on 127.0.0.1 only, checks the Host
+  header and requires a custom header on every state-changing request.
+- The agent's browser can only open http(s) pages and every connection it makes goes through a
+  guard proxy: it can never reach Sentient's own API, and reaches this Mac / your local network only
+  when you started the task on that address yourself.
 - Double Tap never logs what you type or what it drafts.
 
 ## Development
@@ -68,4 +74,5 @@ uv run pytest -m "not live"                    # ~550 tests, ~2 min
 SENTIENT_LIVE=1 uv run pytest -m live          # real local model drives the agent on a fixture site
 ```
 
-Architecture and module contracts: [`docs/DESIGN.md`](docs/DESIGN.md).
+Architecture and module contracts: [`docs/DESIGN.md`](docs/DESIGN.md). The menu bar app is SwiftUI
+in `app/Sources` (built with plain `swiftc` by `app/build.sh`).

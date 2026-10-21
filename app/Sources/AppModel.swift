@@ -1,0 +1,774 @@
+import AppKit
+import Foundation
+import Observation
+import ServiceManagement
+import SwiftUI
+
+enum PanelSection: String, CaseIterable, Identifiable {
+    case today, ask, tasks, settings
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .today: return "Today"
+        case .ask: return "Ask"
+        case .tasks: return "Tasks"
+        case .settings: return "Settings"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .today: return "sun.horizon"
+        case .ask: return "bubble.left.and.text.bubble.right"
+        case .tasks: return "checklist"
+        case .settings: return "gearshape"
+        }
+    }
+}
+
+enum Route: Hashable {
+    case item(Int)
+    case document(title: String, markdown: String, file: String?)
+    case newTask
+}
+
+struct AskTurn: Identifiable, Hashable {
+    let id = UUID()
+    let question: String
+    var result: AskResult?
+    var error: String?
+    var cancelled = false
+    var started = Date()
+    var finished: Date?
+}
+
+struct Toast: Identifiable, Equatable {
+    let id = UUID()
+    let symbol: String
+    let text: String
+    var section: PanelSection? = nil
+}
+
+struct DraftBox {
+    var thread = ""
+    var recipient = ""
+    var kind = "message"
+    var busy = false
+    var result: DraftResult?
+    var error: String?
+}
+
+/// Everything the panel and the status item show, plus the actions they can take.
+@Observable
+@MainActor
+final class AppModel {
+    let api: API
+    @ObservationIgnored let backend: Backend?
+    @ObservationIgnored var notifier: Notifier?
+    @ObservationIgnored var onStatusChange: (() -> Void)?
+    @ObservationIgnored var onClosePanel: (() -> Void)?
+
+    var backendState: Backend.State = .starting("Starting Sentient…")
+
+    // Navigation
+    var section: PanelSection = .today
+    var routes: [Route] = []
+    var panelOpen = false { didSet { if panelOpen { wake() } } }
+    var focusAskToken = 0
+
+    // Data
+    var status: Status?
+    var fullStatus: Status?
+    var briefing: BriefingResponse?
+    var cards: [Card]?
+    var tasks: [TaskInfo]?
+    var taskDetails: [Int: TaskInfo] = [:]
+    var workflows: [Workflow]?
+    var profile: [ProfileFact]?
+    var settings: SettingsResponse?
+    var runCurrent: RunCurrent?
+    var voice: VoiceResponse?
+    var doubletap: DoubleTapStatus?
+    var items: [Int: Item] = [:]
+    var newCardCount = 0
+    var serverOffset: Double = 0
+
+    // Feedback
+    var errors: [String: String] = [:]
+    var toast: Toast?
+    var cardBusy: Set<Int> = []
+    var cardStarted: [Int: Int] = [:]
+    var taskBusy: Set<Int> = []
+    var expandedTasks: Set<Int> = []
+    var demoStarting = false
+    var voiceRebuilding = false
+    var draft = DraftBox()
+    var loginItemEnabled = SMAppService.mainApp.status == .enabled
+    var loginItemNeedsApproval = SMAppService.mainApp.status == .requiresApproval
+
+    // Ask
+    var askTurns: [AskTurn] = []
+    var askInput = ""
+    @ObservationIgnored private var askTask: Task<Void, Never>?
+    var asking = false
+
+    // Polling
+    @ObservationIgnored private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var wakeRequested = false
+    @ObservationIgnored private var failures = 0
+    @ObservationIgnored private var last: [String: Date] = [:]
+    @ObservationIgnored private var lastCardsOpen: Int?
+    @ObservationIgnored private var seenMarkedAt: Date?
+    @ObservationIgnored var isStatic = false
+
+    init(api: API, backend: Backend?) {
+        self.api = api
+        self.backend = backend
+    }
+
+    var now: Double { Date().timeIntervalSince1970 + serverOffset }
+    var isReady: Bool { backendState.isReady }
+
+    var approvalsCount: Int { status?.counts?.approvals ?? 0 }
+    var runActive: Bool { (status?.run_active ?? false) || (runCurrent?.running ?? false) || runCurrent?.external != nil }
+    var agentActive: Bool { (status?.counts?.tasks_active ?? 0) > 0 }
+
+    // MARK: - Navigation
+
+    func show(_ s: PanelSection) {
+        routes = []
+        if section != s {
+            section = s
+        }
+        wake()
+    }
+
+    func push(_ r: Route) {
+        withAnimation(.easeOut(duration: 0.18)) { routes.append(r) }
+        if case .item(let id) = r, items[id] == nil { Task { await loadItem(id) } }
+        if case .newTask = r, workflows == nil { Task { await loadWorkflows() } }
+    }
+
+    func pop() {
+        guard !routes.isEmpty else { return }
+        withAnimation(.easeOut(duration: 0.18)) { _ = routes.removeLast() }
+    }
+
+    func focusAsk() {
+        show(.ask)
+        focusAskToken += 1
+    }
+
+    func flash(_ text: String, symbol: String = "checkmark.circle.fill", section: PanelSection? = nil) {
+        let t = Toast(symbol: symbol, text: text, section: section)
+        withAnimation(.easeOut(duration: 0.2)) { toast = t }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, self.toast?.id == t.id else { return }
+            withAnimation(.easeIn(duration: 0.2)) { self.toast = nil }
+        }
+    }
+
+    // MARK: - Polling
+
+    func startPolling() {
+        guard pollTask == nil, !isStatic else { return }
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                if self.isReady { await self.tick() }
+                let interval: Double
+                if !self.isReady { interval = 2 }
+                else if self.failures > 0 { interval = min(30, pow(2, Double(self.failures))) }
+                else { interval = self.panelOpen ? 1.5 : 10 }
+                await self.sleep(interval)
+            }
+        }
+    }
+
+    private func sleep(_ seconds: Double) async {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if wakeRequested { wakeRequested = false; return }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+    }
+
+    func wake() { wakeRequested = true }
+
+    private func due(_ key: String, _ every: Double) -> Bool {
+        if let t = last[key], Date().timeIntervalSince(t) < every { return false }
+        last[key] = Date()
+        return true
+    }
+
+    func invalidate(_ keys: String...) { for k in keys { last[k] = nil }; wake() }
+
+    private func tick() async {
+        if due("status", panelOpen ? 3 : 9.5) { await refreshStatus() }
+        guard isReady, failures == 0 else { return }
+        if due("approvals", 60) || (status?.counts?.approvals ?? 0) != (lastApprovalCount ?? -1) {
+            lastApprovalCount = status?.counts?.approvals ?? 0
+            await checkApprovals()
+        }
+        guard panelOpen else { return }
+        if runActive, due("run", 1.5) { await refreshRun() }
+        switch section {
+        case .today:
+            if due("today", 20) { await refreshToday() }
+            markCardsSeen()
+        case .tasks:
+            if due("tasks", 3) { await refreshTasks() }
+            if due("taskDetail", 1.5) {
+                let live = (tasks ?? []).filter { $0.isActive || ($0.status == "awaiting_approval" && $0.pending?.type == "action") }
+                for t in live.prefix(4) { await loadTask(t.id) }
+                for id in expandedTasks where taskDetails[id] == nil { await loadTask(id) }
+            }
+        case .settings:
+            if due("settings", 15) { await refreshSettings() }
+        case .ask:
+            break
+        }
+    }
+    @ObservationIgnored private var lastApprovalCount: Int?
+
+    private func handle(_ error: Error, area: String) {
+        guard let e = error as? APIError else { errors[area] = error.localizedDescription; return }
+        if e.isCancelled { return }
+        if e.isConnection {
+            failures += 1
+            if failures >= 2 { backend?.connectionLost() }
+            return
+        }
+        errors[area] = e.message
+    }
+
+    private func ok() {
+        if failures > 0 { failures = 0 }
+    }
+
+    // MARK: - Loading
+
+    func refreshStatus(full: Bool = false) async {
+        do {
+            let s: Status = try await api.get("/api/status?full=\(full ? "true" : "false")")
+            ok()
+            if let n = s.now { serverOffset = n - Date().timeIntervalSince1970 }
+            status = s
+            if full { fullStatus = s }
+            if let fresh = s.counts?.cards_new {
+                newCardCount = fresh                      // newer backends report it in the status poll
+            } else if s.counts?.cards_open != lastCardsOpen || due("newcards", 60) {
+                lastCardsOpen = s.counts?.cards_open
+                if let r: CardsResponse = try? await api.get("/api/cards?status=new") { newCardCount = r.cards.count }
+            }
+            notifier?.observeRun(s.last_run, active: s.run_active ?? false)
+            onStatusChange?()
+        } catch {
+            handle(error, area: "status")
+            onStatusChange?()
+        }
+    }
+
+    func refreshToday() async {
+        async let b: BriefingResponse = api.get("/api/briefing")
+        async let c: CardsResponse = api.get("/api/cards")
+        do {
+            let (bb, cc) = try await (b, c)
+            ok()
+            briefing = bb
+            cards = cc.cards
+            errors["today"] = nil
+        } catch {
+            handle(error, area: "today")
+        }
+    }
+
+    func refreshTasks() async {
+        do {
+            let r: TasksResponse = try await api.get("/api/tasks?limit=60")
+            ok()
+            tasks = r.tasks
+            errors["tasks"] = nil
+            notifier?.observeApprovals(r.tasks)
+        } catch {
+            handle(error, area: "tasks")
+        }
+    }
+
+    private func checkApprovals() async {
+        if let r: TasksResponse = try? await api.get("/api/tasks?status=awaiting_approval") {
+            notifier?.observeApprovals(r.tasks)
+            if section == .tasks || tasks == nil { await refreshTasks() }
+        }
+    }
+
+    func loadTask(_ id: Int) async {
+        do {
+            let t: TaskInfo = try await api.get("/api/tasks/\(id)")
+            taskDetails[id] = t
+            if let i = tasks?.firstIndex(where: { $0.id == id }) {
+                var merged = t
+                merged.step_count = t.steps?.count ?? tasks?[i].step_count
+                merged.steps = nil
+                if tasks?[i] != merged { tasks?[i] = merged }
+            }
+        } catch {
+            handle(error, area: "tasks")
+        }
+    }
+
+    func refreshSettings() async {
+        await refreshStatus(full: true)
+        async let st: SettingsResponse = api.get("/api/settings")
+        async let pr: ProfileResponse = api.get("/api/profile")
+        async let dt: DoubleTapStatus = api.get("/api/doubletap/status")
+        async let rc: RunCurrent = api.get("/api/runs/current")
+        do {
+            settings = try await st
+            profile = try await pr.facts
+            errors["settings"] = nil
+        } catch {
+            handle(error, area: "settings")
+        }
+        doubletap = try? await dt
+        runCurrent = try? await rc
+        if voice == nil { await loadVoice() }
+        refreshLoginItem()
+    }
+
+    func refreshRun() async {
+        do {
+            let r: RunCurrent = try await api.get("/api/runs/current")
+            let wasRunning = runCurrent?.running ?? false
+            runCurrent = r
+            if wasRunning && !r.running {
+                invalidate("today", "status")
+                if let err = r.error { errors["run"] = err }
+            }
+        } catch {
+            handle(error, area: "run")
+        }
+    }
+
+    func loadVoice() async {
+        do {
+            voice = try await api.get("/api/voice", timeout: 30)
+            errors["voice"] = nil
+        } catch {
+            if let e = error as? APIError, !e.isConnection { errors["voice"] = e.message }
+        }
+    }
+
+    func loadWorkflows() async {
+        do {
+            let r: WorkflowsResponse = try await api.get("/api/workflows")
+            workflows = r.workflows
+        } catch {
+            handle(error, area: "newtask")
+        }
+    }
+
+    func loadItem(_ id: Int) async {
+        do {
+            items[id] = try await api.get("/api/items/\(id)")
+            errors["item"] = nil
+        } catch {
+            handle(error, area: "item")
+        }
+    }
+
+    /// Everything, once (snapshots, first open).
+    func loadAll() async {
+        await refreshStatus(full: true)
+        await refreshToday()
+        await refreshTasks()
+        await refreshSettings()
+        await loadWorkflows()
+        await refreshRun()
+        for t in (tasks ?? []).prefix(8) { await loadTask(t.id) }
+    }
+
+    // MARK: - Cards
+
+    private func markCardsSeen() {
+        guard !isStatic, panelOpen, section == .today, routes.isEmpty, let cards else { return }
+        let fresh = cards.filter { $0.status == "new" }
+        guard !fresh.isEmpty else { return }
+        if seenMarkedAt == nil { seenMarkedAt = Date(); return }       // seen for at least one tick
+        guard Date().timeIntervalSince(seenMarkedAt!) > 2 else { return }
+        seenMarkedAt = nil
+        Task {
+            for c in fresh {
+                _ = try? await api.post("/api/cards/\(c.id)/status", ["status": "seen"], as: Ignored.self)
+            }
+            newCardCount = 0
+            if let i = self.cards { self.cards = i.map { var c = $0; if c.status == "new" { c.status = "seen" }; return c } }
+            onStatusChange?()
+        }
+    }
+
+    func perform(_ card: Card, actionAt index: Int) {
+        guard let action = card.actions?[safe: index] else { return }
+        switch action.type ?? "" {
+        case "ask":
+            let q = (action.question ?? card.title).trimmingCharacters(in: .whitespacesAndNewlines)
+            show(.ask)
+            ask(q)
+        case "open":
+            _ = Task { try? await api.post("/api/cards/\(card.id)/actions/\(index)", as: Ignored.self) }
+            let target = action.url ?? action.href
+            let md = card.body_md ?? ""
+            let isLocal = target.map { $0.hasPrefix("/") || $0.hasPrefix("~") || $0.hasPrefix("file:") } ?? true
+            if isLocal, md.trimmingCharacters(in: .whitespaces).hasPrefix("#") {
+                push(.document(title: Format.cleanTitle(card), markdown: md, file: target))
+            } else if let target {
+                openTarget(target)
+            } else if !md.isEmpty {
+                push(.document(title: Format.cleanTitle(card), markdown: md, file: nil))
+            }
+        case "dismiss":
+            setCard(card, status: "dismissed", viaAction: index)
+        case "task":
+            cardBusy.insert(card.id)
+            Task {
+                defer { cardBusy.remove(card.id) }
+                do {
+                    let r: CardActionResult = try await api.post("/api/cards/\(card.id)/actions/\(index)", timeout: 30)
+                    if let tid = r.task_id {
+                        cardStarted[card.id] = tid
+                        flash("Started “\(action.label ?? "task")”. Sentient will ask before anything is submitted.",
+                              symbol: "sparkles", section: .tasks)
+                    }
+                    invalidate("tasks", "status")
+                } catch {
+                    if let e = error as? APIError, !e.isCancelled {
+                        errors["today"] = e.isConnection ? "Sentient isn't reachable right now." : e.message
+                    }
+                }
+            }
+        default:
+            break
+        }
+    }
+
+    func setCard(_ card: Card, status: String, viaAction index: Int? = nil) {
+        withAnimation(.easeOut(duration: 0.2)) { cards?.removeAll { $0.id == card.id } }
+        Task {
+            do {
+                if let index {
+                    _ = try await api.post("/api/cards/\(card.id)/actions/\(index)", as: Ignored.self)
+                } else {
+                    _ = try await api.post("/api/cards/\(card.id)/status", ["status": status], as: Ignored.self)
+                }
+                invalidate("status")
+            } catch {
+                handle(error, area: "today")
+                await refreshToday()
+            }
+        }
+    }
+
+    // MARK: - Opening things
+
+    /// Opens a URL or a local file path (artifacts are local files).
+    func openTarget(_ target: String) {
+        if target.hasPrefix("/api/") {
+            NSWorkspace.shared.open(api.baseURL.appendingPathComponent(String(target.dropFirst())))
+            return
+        }
+        if target.hasPrefix("/") || target.hasPrefix("~") {
+            let url = URL(fileURLWithPath: (target as NSString).expandingTildeInPath)
+            if FileManager.default.fileExists(atPath: url.path) {
+                NSWorkspace.shared.open(url)
+            } else {
+                flash("That file isn't there any more: \(url.lastPathComponent)", symbol: "exclamationmark.triangle.fill")
+            }
+            return
+        }
+        if let url = URL(string: target) { NSWorkspace.shared.open(url) }
+    }
+
+    func handleLink(_ url: URL, citations: [Citation]) -> OpenURLAction.Result {
+        if url.scheme == Markdown.citeScheme {
+            let n = Int(url.host ?? "") ?? Int(url.lastPathComponent) ?? -1
+            if let c = citations.first(where: { $0.n == n }), let id = c.item_id { push(.item(id)) }
+            return .handled
+        }
+        NSWorkspace.shared.open(url)
+        return .handled
+    }
+
+    // MARK: - Ask
+
+    func ask(_ question: String) {
+        let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, !asking else { return }
+        askInput = ""
+        let turn = AskTurn(question: q)
+        askTurns.append(turn)
+        asking = true
+        let id = turn.id
+        askTask = Task {
+            defer { asking = false; askTask = nil }
+            do {
+                let r: AskResult = try await api.post("/api/ask", ["question": q], timeout: 300)
+                update(id) { $0.result = r; $0.finished = Date() }
+            } catch let e as APIError where e.isCancelled {
+                update(id) { $0.cancelled = true; $0.finished = Date() }
+            } catch {
+                let msg = (error as? APIError).map { $0.isConnection ? "Sentient isn't reachable right now. Try again in a moment." : $0.message }
+                    ?? error.localizedDescription
+                update(id) { $0.error = msg; $0.finished = Date() }
+            }
+        }
+    }
+
+    func cancelAsk() { askTask?.cancel() }
+
+    func clearConversation() {
+        guard !asking else { return }
+        askTurns = []
+    }
+
+    private func update(_ id: UUID, _ f: (inout AskTurn) -> Void) {
+        if let i = askTurns.firstIndex(where: { $0.id == id }) { f(&askTurns[i]) }
+    }
+
+    // MARK: - Tasks
+
+    func approve(_ task: TaskInfo, approved: Bool, note: String?) {
+        taskBusy.insert(task.id)
+        Task {
+            defer { taskBusy.remove(task.id) }
+            var body: [String: Any] = ["approved": approved]
+            if let note, !note.trimmingCharacters(in: .whitespaces).isEmpty { body["note"] = note }
+            do {
+                let t: TaskInfo = try await api.post("/api/tasks/\(task.id)/approve", body, timeout: 30)
+                taskDetails[t.id] = t
+                if let i = tasks?.firstIndex(where: { $0.id == t.id }) { var m = t; m.steps = nil; tasks?[i] = m }
+                notifier?.clearApproval(task.id)
+                flash(approved ? (task.pending?.type == "question" ? "Answer sent" : "Approved. Sentient is carrying on.")
+                               : "Rejected. Nothing was submitted.",
+                      symbol: approved ? "checkmark.circle.fill" : "hand.raised.fill")
+                invalidate("tasks", "status")
+            } catch {
+                if let e = error as? APIError, !e.isCancelled {
+                    errors["task-\(task.id)"] = e.isConnection ? "Sentient isn't reachable right now." : e.message
+                }
+            }
+        }
+    }
+
+    func cancel(_ task: TaskInfo) {
+        taskBusy.insert(task.id)
+        Task {
+            defer { taskBusy.remove(task.id) }
+            do {
+                let t: TaskInfo = try await api.post("/api/tasks/\(task.id)/cancel")
+                taskDetails[t.id] = t
+                invalidate("tasks", "status")
+            } catch {
+                if let e = error as? APIError { errors["task-\(task.id)"] = e.message }
+            }
+        }
+    }
+
+    func createTask(kind: String, params: [String: String]) async -> String? {
+        do {
+            let t: TaskInfo = try await api.post("/api/tasks", ["kind": kind, "params": params], timeout: 30)
+            tasks = [t] + (tasks ?? []).filter { $0.id != t.id }
+            invalidate("tasks", "status")
+            flash("Started “\(t.title ?? kind)”", symbol: "sparkles")
+            return nil
+        } catch {
+            return (error as? APIError)?.message ?? error.localizedDescription
+        }
+    }
+
+    func toggleExpanded(_ id: Int) {
+        withAnimation(.easeOut(duration: 0.18)) {
+            if expandedTasks.contains(id) { expandedTasks.remove(id) } else { expandedTasks.insert(id) }
+        }
+        if expandedTasks.contains(id) { Task { await loadTask(id) } }
+    }
+
+    // MARK: - Settings
+
+    func patchSettings(_ patch: [String: Any], area: String = "settings") async -> Bool {
+        do {
+            settings = try await api.patch("/api/settings", patch)
+            errors[area] = nil
+            invalidate("status")
+            return true
+        } catch {
+            if let e = error as? APIError { errors[area] = e.isConnection ? "Sentient isn't reachable right now." : e.message }
+            return false
+        }
+    }
+
+    func setSource(_ name: String, enabled: Bool) {
+        Task {
+            if await patchSettings(["sources": [name: enabled]]) { await refreshStatus(full: true) }
+        }
+    }
+
+    func setOvernight(_ key: String, _ value: Any) {
+        Task { _ = await patchSettings(["overnight": [key: value]], area: "overnight") }
+    }
+
+    func runOvernight() {
+        Task {
+            do {
+                runCurrent = try await api.post("/api/overnight/run", timeout: 20)
+                errors["run"] = nil
+                flash("Overnight run started. Sentient is reading and preparing now.", symbol: "moon.stars.fill")
+                await refreshStatus()
+                onStatusChange?()
+            } catch {
+                if let e = error as? APIError { errors["run"] = e.isConnection ? "Sentient isn't reachable right now." : e.message }
+            }
+        }
+    }
+
+    func stopOvernight() {
+        Task {
+            do { runCurrent = try await api.post("/api/overnight/stop") } catch {
+                if let e = error as? APIError { errors["run"] = e.message }
+            }
+        }
+    }
+
+    func setPaused(_ paused: Bool) {
+        Task {
+            do {
+                let _: PauseState = try await api.post("/api/overnight/pause", ["paused": paused])
+                await refreshStatus()
+            } catch {
+                if let e = error as? APIError { errors["overnight"] = e.message }
+            }
+        }
+    }
+
+    func setDoubleTap(_ on: Bool) {
+        Task {
+            _ = await patchSettings(["doubletap": ["enabled": on]], area: "doubletap")
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            doubletap = try? await api.get("/api/doubletap/status")
+            onStatusChange?()
+        }
+    }
+
+    func setDoubleTapKey(_ key: String) {
+        Task { _ = await patchSettings(["doubletap": ["key": key]], area: "doubletap") }
+    }
+
+    func setModel(_ role: String, _ id: String) async -> Bool {
+        let ok = await patchSettings(["models": [role: id]], area: "models")
+        if ok { await refreshStatus(full: true) }
+        return ok
+    }
+
+    func setAllowCloud(_ on: Bool) {
+        Task { _ = await patchSettings(["allow_cloud": on], area: "models"); await refreshStatus(full: true) }
+    }
+
+    func rebuildVoice() {
+        voiceRebuilding = true
+        Task {
+            defer { voiceRebuilding = false }
+            do {
+                voice = try await api.post("/api/voice/rebuild", timeout: 600)
+                errors["voice"] = nil
+                flash("Voice profile rebuilt from your writing")
+            } catch {
+                if let e = error as? APIError, !e.isCancelled { errors["voice"] = e.message }
+            }
+        }
+    }
+
+    func runDraft() {
+        let thread = draft.thread.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !thread.isEmpty, !draft.busy else { return }
+        draft.busy = true
+        draft.error = nil
+        draft.result = nil
+        Task {
+            defer { draft.busy = false }
+            var body: [String: Any] = ["thread": thread, "kind": draft.kind]
+            if !draft.recipient.isEmpty { body["recipient"] = draft.recipient }
+            do {
+                draft.result = try await api.post("/api/draft", body, timeout: 300)
+            } catch {
+                draft.error = (error as? APIError)?.message ?? error.localizedDescription
+            }
+        }
+    }
+
+    func saveFact(_ key: String, _ value: String) async -> Bool {
+        do {
+            let r: ProfileResponse = try await api.put("/api/profile", [key: value])
+            profile = r.facts
+            errors["profile"] = nil
+            return true
+        } catch {
+            errors["profile"] = (error as? APIError)?.message ?? error.localizedDescription
+            return false
+        }
+    }
+
+    func deleteFact(_ key: String) {
+        Task {
+            do {
+                let enc = key.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? key
+                let r: ProfileResponse = try await api.delete("/api/profile/\(enc)")
+                withAnimation { profile = r.facts }
+            } catch {
+                errors["profile"] = (error as? APIError)?.message ?? error.localizedDescription
+            }
+        }
+    }
+
+    /// Loads the synthetic demo persona and builds its knowledge base — what `sentient demo` does,
+    /// but through the API so progress shows up live in the panel.
+    func runDemo() {
+        demoStarting = true
+        Task {
+            defer { demoStarting = false }
+            var sources: [String: Bool] = [:]
+            for k in (settings?.settings.sources ?? [:]).keys { sources[k] = false }
+            for k in ["mail", "messages", "notes", "calendar", "files", "screenshots"] { sources[k] = false }
+            sources["demo"] = true
+            guard await patchSettings(["sources": sources], area: "today") else { return }
+            do {
+                runCurrent = try await api.post("/api/overnight/run", timeout: 20)
+                flash("Building the demo. It takes about two minutes on this Mac.", symbol: "theatermasks.fill")
+                await refreshStatus()
+            } catch {
+                if let e = error as? APIError { errors["today"] = e.message }
+            }
+        }
+    }
+
+    // MARK: - Login item
+
+    func refreshLoginItem() {
+        let s = SMAppService.mainApp.status
+        loginItemEnabled = s == .enabled
+        loginItemNeedsApproval = s == .requiresApproval
+    }
+
+    func setLoginItem(_ on: Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            errors["general"] = "Couldn't change Open at Login: \(error.localizedDescription)"
+        }
+        refreshLoginItem()
+        if loginItemNeedsApproval { SMAppService.openSystemSettingsLoginItems() }
+    }
+}
+
+extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
+}

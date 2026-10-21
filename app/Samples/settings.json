@@ -1,0 +1,155 @@
+{
+ "settings": {
+  "sources": {
+   "mail": false,
+   "messages": false,
+   "notes": false,
+   "calendar": false,
+   "files": false,
+   "screenshots": false,
+   "demo": true
+  },
+  "files": {
+   "folders": [
+    "~/Documents",
+    "~/Desktop",
+    "~/Downloads"
+   ],
+   "extensions": [
+    ".txt",
+    ".md",
+    ".pdf",
+    ".csv",
+    ".rtf",
+    ".html",
+    ".json"
+   ],
+   "max_bytes": 5000000
+  },
+  "lookback_days": 365,
+  "overnight": {
+   "window_start": "00:30",
+   "window_end": "06:30",
+   "require_ac_power": true,
+   "min_idle_minutes": 10,
+   "check_every_minutes": 15
+  },
+  "models": {
+   "fast": "ollama:qwen2.5:7b",
+   "smart": "ollama:qwen2.5:14b",
+   "agent": "ollama:qwen2.5:14b",
+   "embed": "ollama:nomic-embed-text"
+  },
+  "allow_cloud": false,
+  "agent": {
+   "max_steps": 40,
+   "approval_keywords": [
+    "submit",
+    "pay",
+    "purchase",
+    "buy",
+    "book",
+    "confirm",
+    "place order",
+    "send",
+    "delete",
+    "cancel subscription",
+    "checkout",
+    "sign",
+    "transfer"
+   ],
+   "browser_channel": "chrome",
+   "headless": false
+  },
+  "server": {
+   "host": "127.0.0.1",
+   "port": 8777
+  },
+  "doubletap": {
+   "enabled": true,
+   "key": "right_option",
+   "interval_ms": 350,
+   "model_role": "smart",
+   "confirm": true
+  }
+ },
+ "defaults": {
+  "sources": {
+   "mail": true,
+   "messages": true,
+   "notes": true,
+   "calendar": true,
+   "files": true,
+   "screenshots": true,
+   "demo": false
+  },
+  "files": {
+   "folders": [
+    "~/Documents",
+    "~/Desktop",
+    "~/Downloads"
+   ],
+   "extensions": [
+    ".txt",
+    ".md",
+    ".pdf",
+    ".csv",
+    ".rtf",
+    ".html",
+    ".json"
+   ],
+   "max_bytes": 5000000
+  },
+  "lookback_days": 365,
+  "overnight": {
+   "window_start": "00:30",
+   "window_end": "06:30",
+   "require_ac_power": true,
+   "min_idle_minutes": 10,
+   "check_every_minutes": 15
+  },
+  "models": {
+   "fast": "ollama:qwen2.5:7b",
+   "smart": "ollama:qwen2.5:14b",
+   "agent": "ollama:qwen2.5:14b",
+   "embed": "ollama:nomic-embed-text"
+  },
+  "allow_cloud": false,
+  "agent": {
+   "max_steps": 40,
+   "approval_keywords": [
+    "submit",
+    "pay",
+    "purchase",
+    "buy",
+    "book",
+    "confirm",
+    "place order",
+    "send",
+    "delete",
+    "cancel subscription",
+    "checkout",
+    "sign",
+    "transfer"
+   ],
+   "browser_channel": "chrome",
+   "headless": false
+  },
+  "server": {
+   "host": "127.0.0.1",
+   "port": 8777
+  },
+  "doubletap": {
+   "enabled": true,
+   "key": "right_option",
+   "interval_ms": 350,
+   "model_role": "smart",
+   "confirm": true
+  }
+ },
+ "cloud_keys": {
+  "gemini": false,
+  "openrouter": false,
+  "anthropic": false
+ }
+}

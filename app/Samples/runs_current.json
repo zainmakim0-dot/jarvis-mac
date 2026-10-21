@@ -1,0 +1,10 @@
+{
+ "running": false,
+ "lines": [],
+ "started": null,
+ "finished": null,
+ "result": null,
+ "error": null,
+ "stop_requested": false,
+ "external": null
+}

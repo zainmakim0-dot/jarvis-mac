@@ -1,0 +1,136 @@
+{
+ "facts": [
+  {
+   "key": "address",
+   "value": "2741 Grand Ave, Apt 4B, Oakland, CA 94610",
+   "source": "inferred",
+   "updated": 1792623008.755142
+  },
+  {
+   "key": "address_line1",
+   "value": "2741 Grand Ave",
+   "source": "inferred",
+   "updated": 1792623008.7550342
+  },
+  {
+   "key": "address_line2",
+   "value": "Apt 4B",
+   "source": "inferred",
+   "updated": 1792623008.75512
+  },
+  {
+   "key": "city",
+   "value": "Oakland",
+   "source": "inferred",
+   "updated": 1792623008.7550561
+  },
+  {
+   "key": "company",
+   "value": "Tessellate",
+   "source": "inferred",
+   "updated": 1792623008.7549922
+  },
+  {
+   "key": "country",
+   "value": "United States",
+   "source": "inferred",
+   "updated": 1792623008.755163
+  },
+  {
+   "key": "date_of_birth",
+   "value": "1991-03-14",
+   "source": "inferred",
+   "updated": 1792623008.755185
+  },
+  {
+   "key": "email",
+   "value": "maya@tessellate.io",
+   "source": "inferred",
+   "updated": 1792623008.754905
+  },
+  {
+   "key": "emergency_contact",
+   "value": "Alex Rivera (510) 555-0172",
+   "source": "inferred",
+   "updated": 1792623008.755291
+  },
+  {
+   "key": "first_name",
+   "value": "Maya",
+   "source": "inferred",
+   "updated": 1792623008.754857
+  },
+  {
+   "key": "job_title",
+   "value": "Head of Product",
+   "source": "inferred",
+   "updated": 1792623008.7549708
+  },
+  {
+   "key": "known_traveler_number",
+   "value": "TT7K29Q4M",
+   "source": "inferred",
+   "updated": 1792623008.755248
+  },
+  {
+   "key": "last_name",
+   "value": "Chen",
+   "source": "inferred",
+   "updated": 1792623008.754883
+  },
+  {
+   "key": "name",
+   "value": "Maya Chen",
+   "source": "inferred",
+   "updated": 1792623008.754817
+  },
+  {
+   "key": "passport_expiry",
+   "value": "Apr 2031",
+   "source": "inferred",
+   "updated": 1792623008.755271
+  },
+  {
+   "key": "personal_email",
+   "value": "maya.chen.oak@gmail.com",
+   "source": "inferred",
+   "updated": 1792623008.754949
+  },
+  {
+   "key": "phone",
+   "value": "(510) 555-0147",
+   "source": "inferred",
+   "updated": 1792623008.7550132
+  },
+  {
+   "key": "southwest_rapid_rewards",
+   "value": "5520193874",
+   "source": "inferred",
+   "updated": 1792623008.7552269
+  },
+  {
+   "key": "state",
+   "value": "CA",
+   "source": "inferred",
+   "updated": 1792623008.7550771
+  },
+  {
+   "key": "united_mileageplus",
+   "value": "XK482917",
+   "source": "inferred",
+   "updated": 1792623008.7552059
+  },
+  {
+   "key": "work_email",
+   "value": "maya@tessellate.io",
+   "source": "inferred",
+   "updated": 1792623008.7549272
+  },
+  {
+   "key": "zip",
+   "value": "94610",
+   "source": "inferred",
+   "updated": 1792623008.7550988
+  }
+ ]
+}

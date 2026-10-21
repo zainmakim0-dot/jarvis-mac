@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Sentient</string>
+    <key>CFBundleDisplayName</key><string>Sentient</string>
+    <key>CFBundleIdentifier</key><string>local.sentient</string>
+    <key>CFBundleExecutable</key><string>Sentient</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>1.0</string>
+    <key>CFBundleVersion</key><string>__BUILD__</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <!-- Menu bar only: no Dock icon, no main window. -->
+    <key>LSUIElement</key><true/>
+    <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+    <key>NSHumanReadableCopyright</key><string>Runs on this Mac. Nothing leaves it unless you turn on cloud models.</string>
+    <key>CFBundleURLTypes</key>
+    <array><dict>
+        <key>CFBundleURLName</key><string>local.sentient</string>
+        <key>CFBundleURLSchemes</key><array><string>sentient</string></array>
+    </dict></array>
+    <!-- The Python project whose .venv/bin/sentient this app runs (filled in by build.sh). -->
+    <key>SentientRepo</key><string>__REPO__</string>
+    <!-- The engine (a child process) reads these on the app's behalf; macOS asks about Sentient. -->
+    <key>NSAppleEventsUsageDescription</key><string>Sentient reads your notes and calendar on this Mac to prepare your mornings. Nothing leaves your Mac.</string>
+    <key>NSCalendarsUsageDescription</key><string>Sentient reads your calendar to prepare meeting briefs. Nothing leaves your Mac.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key><string>Sentient reads your calendar to prepare meeting briefs. Nothing leaves your Mac.</string>
+    <key>NSContactsUsageDescription</key><string>Sentient uses your contacts to recognise the people in your mail and messages. Nothing leaves your Mac.</string>
+</dict>
+</plist>

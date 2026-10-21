@@ -1,0 +1,64 @@
+{
+ "text": "Hi Priya —\n\nSure, how about 2pm tomorrow? I'll have the pilot readout and rollout plan ready by then.\n\nBest,\nMaya",
+ "recipient": "Priya Raman",
+ "kind": "email",
+ "examples_used": 6,
+ "kb_hits": [
+  {
+   "item_id": 147,
+   "title": "Northwind × Tessellate — pilot review",
+   "kind": "event",
+   "ts": 1792677600.0,
+   "why": "upcoming event with them"
+  },
+  {
+   "item_id": null,
+   "title": "free time",
+   "kind": "event",
+   "ts": 1792624821.825802,
+   "why": "your free time"
+  },
+  {
+   "item_id": 42,
+   "title": "Re: Ahead of Thursday",
+   "kind": "email",
+   "ts": 1792433100.0,
+   "why": "commitment"
+  },
+  {
+   "item_id": 38,
+   "title": "Re: Pilot wrap-up — can we review results?",
+   "kind": "email",
+   "ts": 1792071660.0,
+   "why": "search"
+  },
+  {
+   "item_id": 161,
+   "title": "Northwind pilot — weekly check-in",
+   "kind": "event",
+   "ts": 1790172000.0,
+   "why": "search"
+  },
+  {
+   "item_id": 41,
+   "title": "Ahead of Thursday",
+   "kind": "email",
+   "ts": 1792430760.0,
+   "why": "search"
+  },
+  {
+   "item_id": 36,
+   "title": "Pilot wrap-up — can we review results?",
+   "kind": "email",
+   "ts": 1791893640.0,
+   "why": "search"
+  }
+ ],
+ "model": "ollama:qwen2.5:14b",
+ "ms": 28994,
+ "channel": "email",
+ "recipient_type": "external",
+ "continuation": false,
+ "insert_after_selection": false,
+ "timing_ms": null
+}

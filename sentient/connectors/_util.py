@@ -25,13 +25,13 @@ MAX_BODY_CHARS = 200_000
 
 def host_app() -> str:
     """Best guess at the app macOS attributes our permissions to (Terminal, iTerm, Sentient...)."""
+    if os.environ.get("SENTIENT_APP") == "1" or os.environ.get("__CFBundleIdentifier") == "local.sentient":
+        return "Sentient"
     tp = os.environ.get("TERM_PROGRAM", "")
     names = {"Apple_Terminal": "Terminal", "iTerm.app": "iTerm", "vscode": "Visual Studio Code",
              "WarpTerminal": "Warp", "ghostty": "Ghostty"}
     if tp:
         return names.get(tp, tp)
-    if os.environ.get("__CFBundleIdentifier", "").startswith("com.sentient"):
-        return "Sentient"
     return "the app running Sentient (Terminal, or Python if launched by launchd)"
 
 

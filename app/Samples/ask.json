@@ -1,0 +1,22 @@
+{
+ "question": "When is my flight to New York and where am I staying?",
+ "answer": "Your flight to New York is on Tuesday, October 27, departing from SFO at 7:05 AM and arriving at JFK at 3:41 PM. You are staying in SoHo. [2][3]",
+ "citations": [
+  {
+   "n": 2,
+   "item_id": 152,
+   "title": "Flight to New York (UA 1542)",
+   "source": "demo",
+   "kind": "event",
+   "ts": 1793099100.0
+  },
+  {
+   "n": 3,
+   "item_id": 48,
+   "title": "Re: Onsite in New York?",
+   "source": "demo",
+   "kind": "email",
+   "ts": 1791661200.0
+  }
+ ]
+}

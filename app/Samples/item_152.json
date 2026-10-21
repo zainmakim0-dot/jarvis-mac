@@ -1,0 +1,27 @@
+{
+ "id": 152,
+ "source": "demo",
+ "ext_id": "demo-ev-ua1542",
+ "kind": "event",
+ "title": "Flight to New York (UA 1542)",
+ "body": "Confirmation K7XQ2M · Seat 21C · arrives JFK 3:41 PM\nLocation: SFO Terminal 3",
+ "author": null,
+ "participants": [],
+ "ts": 1793099100.0,
+ "url": null,
+ "meta": {
+  "end": 1793119260.0,
+  "location": "SFO Terminal 3",
+  "calendar": "maya@tessellate.io",
+  "attendees": [],
+  "notes": "Confirmation K7XQ2M · Seat 21C · arrives JFK 3:41 PM",
+  "all_day": false,
+  "url": null
+ },
+ "hash": "5c63fb95fe8f7b7ae391680f02de2cb065e7378e",
+ "ingested_at": 1792622994.984851,
+ "indexed_at": 1792622996.420075,
+ "extracted_at": 1792623008.740736,
+ "extractions": [],
+ "artifact_url": null
+}

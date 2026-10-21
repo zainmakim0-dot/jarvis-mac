@@ -1,0 +1,454 @@
+{
+ "cards": [
+  {
+   "id": 11,
+   "kind": "task",
+   "dedupe_key": "task:42:4efdae76ce",
+   "title": "I'll send the revised deck with pricing and the rollout plan by Thursday morning",
+   "summary": "You said: “I'll send the revised deck with pricing and the rollout plan by Thursday morning” — to Priya Raman. Due tomorrow.",
+   "body_md": "- **I'll send the revised deck with pricing and the rollout plan by Thursday morning**\n- Due tomorrow\n- To: Priya Raman\n- From: Re: Ahead of Thursday\n",
+   "actions": [
+    {
+     "label": "Remind me what I promised",
+     "type": "ask",
+     "question": "What exactly did I promise about “I'll send the revised deck with pricing and the rollout plan by Thursday morning”, to whom, and by when?"
+    },
+    {
+     "label": "Open the conversation",
+     "type": "open",
+     "url": "message://%3Cdemo.nw-deck-commit@tessellate.io%3E",
+     "href": "message://%3Cdemo.nw-deck-commit@tessellate.io%3E"
+    },
+    {
+     "label": "Done",
+     "type": "dismiss"
+    }
+   ],
+   "sources": [
+    42
+   ],
+   "due_ts": 1792641600.0,
+   "priority": 1,
+   "status": "new",
+   "created_at": 1792623041.7903428,
+   "updated_at": 1792623041.7903428
+  },
+  {
+   "id": 13,
+   "kind": "digest",
+   "dedupe_key": "digest:2026-10-21",
+   "title": "Also worth a look: 1 to sign, 2 bills due, 2 deliveries",
+   "summary": "“Lease Renewal 2027 – 2741 Grand Ave #4B” from Karen Liu is waiting for your signature (by Monday) · PG&E: $142.37 due Monday · Chase: $2,184.55 due Thu Oct 29 · REI — arriving tomorrow",
+   "body_md": "## To sign\n- “Lease Renewal 2027 – 2741 Grand Ave #4B” from Karen Liu is waiting for your signature (by Monday)\n\n## Bills due\n- PG&E: $142.37 due Monday\n- Chase: $2,184.55 due Thu Oct 29\n\n## Deliveries\n- REI — arriving tomorrow\n- Amazon — delivered\n",
+   "actions": [
+    {
+     "label": "Open: Please DocuSign: Lease Renewal 2027 – 27",
+     "type": "open",
+     "url": "message://%3Cdemo.docusign-lease@docusign.net%3E",
+     "href": "message://%3Cdemo.docusign-lease@docusign.net%3E"
+    },
+    {
+     "label": "Open: Your PG&E Energy Statement is Ready to V",
+     "type": "open",
+     "url": "message://%3Cdemo.pge-bill@notifications.pge.com%3E",
+     "href": "message://%3Cdemo.pge-bill@notifications.pge.com%3E"
+    },
+    {
+     "label": "Open: Your credit card statement is available",
+     "type": "open",
+     "url": "message://%3Cdemo.chase-statement@chase.com%3E",
+     "href": "message://%3Cdemo.chase-statement@chase.com%3E"
+    },
+    {
+     "label": "Got it",
+     "type": "dismiss"
+    }
+   ],
+   "sources": [
+    25,
+    27,
+    28,
+    29,
+    30
+   ],
+   "due_ts": 1792641600.0,
+   "priority": 1,
+   "status": "new",
+   "created_at": 1792623041.790964,
+   "updated_at": 1792623041.790964
+  },
+  {
+   "id": 6,
+   "kind": "meeting_prep",
+   "dedupe_key": "meeting:147",
+   "title": "Prep: Northwind × Tessellate — pilot review (tomorrow 10 AM)",
+   "summary": "Tomorrow 10 AM with Priya Raman, Daniel Okafor (Northwindhealth) · Zoom: https://zoom.us/j/8146603321. Brief ready.",
+   "body_md": "# Northwind × Tessellate — pilot review\n\n**When:** Tomorrow (Thu Oct 22), 10 AM–10:45 AM\n**Where:** Zoom: https://zoom.us/j/8146603321\n\n## Where things stand\nThe meeting is to review the Northwind pilot results and discuss the rollout plan for all six sites. Priya and Daniel from Northwind Health need pricing details and security assurances before presenting to their CFO, Mark. Maya from Tessellate will provide the pilot readout, pricing, and a phased rollout plan.\n\n## Who's coming\n- **Priya Raman** — VP Operations, Northwind Health — priya.raman@northwindhealth.com. Last in touch Mon Oct 19: “Re: Ahead of Thursday”\n- **Daniel Okafor** — IT & Security, Northwind Health — daniel.okafor@northwindhealth.com. Last in touch Sun Oct 18: “Re: Questions before the review”\n- **Jordan Lee** — Tessellate — jordan@tessellate.io. Last in touch yesterday: in Messages\n- **Rosa Martinez** — Tessellate — rosa@tessellate.io. Last in touch Sun Oct 18: “Re: Northwind pricing”\n\n## Recent threads\n- Mon Oct 19 · **Re: Ahead of Thursday** — Hi Priya — Of course. I'll send the revised deck with pricing and the rollout plan by Thursday morning — early enough for Mark to skim it before we talk. Looking forward to it.…\n- Mon Oct 19 · **Ahead of Thursday** — Hi Maya, Ahead of Thursday — could you send over the updated pricing and the rollout plan beforehand? Our CFO, Mark, wants to skim it before the call so we can spend the time on…\n- Thu Oct 15 · **Re: Pilot wrap-up — can we review results?** — Thursday at 10 works. Sending an invite now with the Zoom. Priya\n- Wed Oct 14 · **Re: Pilot wrap-up — can we review results?** — Hi Priya — That's great to hear — two days is better than we hoped for. How about Thursday Oct 22 at 10am? I'll bring the full pilot readout, a phased rollout plan for all six…\n- Sun Oct 18 · **Re: Questions before the review** — Hi Daniel — Good questions, both. 1. PHI stays in our US-West region, encrypted at rest with AES-256. Customer-managed keys are available on the enterprise tier — Jordan can walk…\n- Sun Oct 18 · **Questions before the review** — Hi Maya, Two things I'll need answered for our security review before we can go beyond the pilot: 1. Where is PHI stored, and is it encrypted at rest with customer-managed keys?…\n\n## Open commitments\n- I'll send the revised deck with pricing and the rollout plan by Thursday morning (due tomorrow)\n- I'll take it to Ben.\n- I'll bring the full pilot readout, a phased rollout plan for all six sites, and pricing.\n\n## Related notes & docs\n- **Northwind pilot — kickoff notes** (email, Mon Sep 21) — …- Success = cutting intake-to-schedule time by 20% over six weeks. - Daniel owns SSO on your side; Jordan on ours. I'll send the weekly metrics every Friday.…\n- **Northwind Pilot Summary.pdf** (file, Mon Oct 12) — …What's needed for rollout 1. SSO (Okta, SAML) — done in pilot 2. Customer-managed encryption keys — enterprise tier 3. SOC 2 Type II report under NDA…\n- **Northwind pilot — learnings** (note, Mon Oct 12) — Northwind pilot — learnings - Fresno: referral → first visit 5.1 → 2.1 days (-58%) - Sacramento: 4.9 → 3.4 days (-31%) — slower because of the fax intake - 54…\n- **Product update — week of the pilot wrap** (email, Tue Oct 13) — Ben — Quick update: - Northwind pilot closed out strong — Fresno intake-to-visit is ~2 days. Review is on the calendar. - Onboarding v3: design is ~80%;…\n\n## Suggested agenda\n1. Review Northwind pilot results\n2. Discuss security requirements and assurances\n3. Present pricing and rollout plan\n4. Address any questions from Mark\n5. Next steps for full rollout\n",
+   "actions": [
+    {
+     "label": "Open brief",
+     "type": "open",
+     "url": "~/Library/Application Support/Sentient/artifacts/briefs/2026-10-22-northwind-tessellate-pilot-review-147.html",
+     "href": "/api/artifacts/briefs/2026-10-22-northwind-tessellate-pilot-review-147.html"
+    },
+    {
+     "label": "Ask about it",
+     "type": "ask",
+     "question": "What should I know before “Northwind × Tessellate — pilot review” with Priya Raman, Daniel Okafor?"
+    }
+   ],
+   "sources": [
+    147
+   ],
+   "due_ts": 1792680300.0,
+   "priority": 1,
+   "status": "new",
+   "created_at": 1792623041.773317,
+   "updated_at": 1792623054.0645618
+  },
+  {
+   "id": 8,
+   "kind": "meeting_prep",
+   "dedupe_key": "meeting:149",
+   "title": "Prep: Coffee — Sam Whitfield (Halyard) (tomorrow 2 PM)",
+   "summary": "Tomorrow 2 PM with Sam Whitfield (Halyard) · Linden Coffee, 412 Hayes St, San Francisco. Brief ready.",
+   "body_md": "# Coffee — Sam Whitfield (Halyard)\n\n**When:** Tomorrow (Thu Oct 22), 2 PM–2:45 PM\n**Where:** Linden Coffee, 412 Hayes St, San Francisco\n\n## Where things stand\nSam Whitfield from Halyard Ventures reached out to Maya after their conversation at the Signal Summit about intake workflows. They are interested in learning more about Tessellate's product and have scheduled a coffee meeting to discuss further.\n\n## Who's coming\n- **Sam Whitfield** — Partner, Halyard Ventures — sam@halyard.vc. Last in touch Sat Oct 17: “Re: Great meeting you at Signal”\n\n## Recent threads\n- Sat Oct 17 · **Re: Great meeting you at Signal** — Perfect, see you at Linden at 2 on Thursday. I'll send a placeholder. Sam\n- Fri Oct 16 · **Re: Great meeting you at Signal** — Hi Sam — Likewise — that conversation stuck with me. Thursday Oct 22 at 2pm works if you're in the city. Linden Coffee on Hayes is close to our office. Best, Maya Maya Chen |…\n- Fri Oct 16 · **Great meeting you at Signal** — Maya, Really enjoyed our conversation at Signal Summit about intake workflows — you clearly know the space cold. Would love to grab coffee and hear more about what Tessellate is…\n\n## Related notes & docs\n- **Signal Summit notes** (note, Tue Sep 29) — …all described intake-to-schedule as the bottleneck - Sam Whitfield (Halyard Ventures) — invests in vertical SaaS, wants coffee when back in SF - Panel idea:…\n- **Signal Summit recap** (email, Thu Oct 1) — …onboarding problem we're solving — validation for v3. - Met Sam Whitfield (Halyard). Warm, knows the space, wants coffee — I'll keep you posted. - Expenses…\n\n## Suggested agenda\n1. Discuss Tessellate's product and recent developments\n2. Explore potential investment opportunities\n3. Exchange feedback on the current market challenges\n",
+   "actions": [
+    {
+     "label": "Open brief",
+     "type": "open",
+     "url": "~/Library/Application Support/Sentient/artifacts/briefs/2026-10-22-coffee-sam-whitfield-halyard-149.html",
+     "href": "/api/artifacts/briefs/2026-10-22-coffee-sam-whitfield-halyard-149.html"
+    },
+    {
+     "label": "Ask about it",
+     "type": "ask",
+     "question": "What should I know before “Coffee — Sam Whitfield (Halyard)” with Sam Whitfield?"
+    }
+   ],
+   "sources": [
+    149
+   ],
+   "due_ts": 1792694700.0,
+   "priority": 1,
+   "status": "new",
+   "created_at": 1792623041.77384,
+   "updated_at": 1792623063.2790651
+  },
+  {
+   "id": 1,
+   "kind": "subscription",
+   "dedupe_key": "sub:calendly:2026-10-23",
+   "title": "Calendly renews Friday — $12.00/mo",
+   "summary": "Renews Friday (Fri Oct 23) for $12.00/mo.",
+   "body_md": "**Calendly** — $12.00/mo\n- Renews: Fri Oct 23 (Friday)\n- Manage: https://calendly.com/app/admin/billing",
+   "actions": [
+    {
+     "label": "Cancel for me",
+     "type": "task",
+     "task": {
+      "kind": "cancel_subscription",
+      "title": "Cancel Calendly",
+      "params": {
+       "service": "Calendly",
+       "manage_url": "https://calendly.com/app/admin/billing"
+      }
+     }
+    },
+    {
+     "label": "Keep",
+     "type": "dismiss"
+    }
+   ],
+   "sources": [
+    3
+   ],
+   "due_ts": 1792728000.0,
+   "priority": 1,
+   "status": "new",
+   "created_at": 1792623041.6499572,
+   "updated_at": 1792623041.6499572
+  },
+  {
+   "id": 2,
+   "kind": "subscription",
+   "dedupe_key": "sub:netflix:2026-10-25",
+   "title": "Netflix renews Sunday — $17.99/mo",
+   "summary": "Renews Sunday (Sun Oct 25) for $17.99/mo. Price going up from $15.49.",
+   "body_md": "**Netflix** — $17.99/mo\n- Renews: Sun Oct 25 (Sunday)\n- Price change: $15.49 → $17.99\n- Manage: https://www.netflix.com/YourAccount",
+   "actions": [
+    {
+     "label": "Cancel for me",
+     "type": "task",
+     "task": {
+      "kind": "cancel_subscription",
+      "title": "Cancel Netflix",
+      "params": {
+       "service": "Netflix",
+       "manage_url": "https://www.netflix.com/YourAccount"
+      }
+     }
+    },
+    {
+     "label": "Keep",
+     "type": "dismiss"
+    }
+   ],
+   "sources": [
+    1,
+    2
+   ],
+   "due_ts": 1792900800.0,
+   "priority": 1,
+   "status": "new",
+   "created_at": 1792623041.65029,
+   "updated_at": 1792623041.65029
+  },
+  {
+   "id": 9,
+   "kind": "travel",
+   "dedupe_key": "trip:new-york:2026-10-27",
+   "title": "Trip to New York, Oct 27–30",
+   "summary": "United Airlines UA 1542 departs Tuesday 7:05 AM; Hotel Ardent SoHo booked. Missing: no hotel for the night of Thu Oct 29; no ride booked from JFK after you land (Tue Oct 27, 3:41 PM).",
+   "body_md": "# Trip to New York, Oct 27–30\n\n**Still to sort out:**\n- No hotel for the night of Thu Oct 29\n- No ride booked from JFK after you land (Tue Oct 27, 3:41 PM)\n\n## Tuesday, Oct 27\n- **7:05 AM** Flight United Airlines UA 1542 · SFO → JFK — Arrives 3:41 PM · Confirmation K7XQ2M\n- **7:05 AM** Flight to New York (UA 1542) — SFO Terminal 3\n- **from 3 PM** Check in: Hotel Ardent SoHo — 2 nights, check out Thu Oct 29 · 118 Grand St, New York, NY 10013 · Confirmation 84417203\n- **6:30 PM** Climbing 🧗‍♀️ — Ironworks Climbing, 2600 Mandela Pkwy, Oakland\n\n## Wednesday, Oct 28\n- **10 AM** Meridian Freight onsite — Meridian Freight, 55 Water St, 32nd Fl, New York, NY 10041\n- **11 AM** Product sync — Fog Room\n- **7:30 PM** Dinner w/ Lily — Kin Thai, 285 Smith St, Brooklyn, NY\n\n## Thursday, Oct 29\n- **by 11 AM** Check out: Hotel Ardent SoHo\n- **4 PM** Maya / Jordan 1:1 — Maya's desk\n- **6 PM** ProductLed NYC — panel: onboarding that sells — The Assembly Hall, 210 Lafayette St, New York, NY\n\n## Friday, Oct 30\n- **6:15 PM** Flight United Airlines UA 2291 · JFK → SFO — Arrives 9:48 PM · Confirmation K7XQ2M\n- **6:15 PM** Flight to San Francisco (UA 2291) — JFK Terminal 7\n",
+   "actions": [
+    {
+     "label": "Build itinerary",
+     "type": "open",
+     "url": "~/Library/Application Support/Sentient/artifacts/itineraries/new-york-2026-10-27.html",
+     "href": "/api/artifacts/itineraries/new-york-2026-10-27.html"
+    },
+    {
+     "label": "Find a hotel",
+     "type": "task",
+     "task": {
+      "kind": "book_travel",
+      "title": "Book a hotel in New York",
+      "params": {
+       "destination": "New York",
+       "check_in": "2026-10-29",
+       "check_out": "2026-10-30",
+       "url": "https://www.booking.com/searchresults.html?ss=New+York&checkin=2026-10-29&checkout=2026-10-30&group_adults=1",
+       "notes": "Trip to New York (Oct 27–30); the existing booking doesn't cover Thu Oct 29. Prefer somewhere near SFO Terminal 3."
+      }
+     }
+    },
+    {
+     "label": "How do I get from the airport?",
+     "type": "ask",
+     "question": "How am I getting from the airport to my hotel in New York?"
+    }
+   ],
+   "sources": [
+    8,
+    9
+   ],
+   "due_ts": 1793411280.0,
+   "priority": 1,
+   "status": "new",
+   "created_at": 1792623041.776095,
+   "updated_at": 1792623041.776095
+  },
+  {
+   "id": 5,
+   "kind": "subscription",
+   "dedupe_key": "sub:headspace:2026-11-01",
+   "title": "Headspace renews Sun Nov 1 — $12.99/mo",
+   "summary": "Renews Sun Nov 1 for $12.99/mo. You don't seem to use it — no sign of it in the last 60 days.",
+   "body_md": "**Headspace** — $12.99/mo\n- Renews: Sun Nov 1 (Sun Nov 1)\n- Usage: no other mention in your mail, messages or notes in 60 days\n- Manage: https://www.headspace.com/subscriptions",
+   "actions": [
+    {
+     "label": "Cancel for me",
+     "type": "task",
+     "task": {
+      "kind": "cancel_subscription",
+      "title": "Cancel Headspace",
+      "params": {
+       "service": "Headspace",
+       "manage_url": "https://www.headspace.com/subscriptions"
+      }
+     }
+    },
+    {
+     "label": "Keep",
+     "type": "dismiss"
+    }
+   ],
+   "sources": [
+    6
+   ],
+   "due_ts": 1793505600.0,
+   "priority": 1,
+   "status": "new",
+   "created_at": 1792623041.6505768,
+   "updated_at": 1792623041.6505768
+  },
+  {
+   "id": 7,
+   "kind": "meeting_prep",
+   "dedupe_key": "meeting:148",
+   "title": "Prep: Design review: onboarding v3 (tomorrow 11:30 AM)",
+   "summary": "Tomorrow 11:30 AM with Aisha Patel, Jordan Lee · Fog Room. Brief ready.",
+   "body_md": "# Design review: onboarding v3\n\n**When:** Tomorrow (Thu Oct 22), 11:30 AM–12:15 PM\n**Where:** Fog Room\n\n## Where things stand\nThe meeting is to review the latest version of the onboarding process (v3) for Tessellate. Attendees will discuss the 3-step guided setup and sample clinic data, as well as address Aisha's feedback about making the sample data feel like a clinic and improving visibility for the 'skip for now' option.\n\n## Who's coming\n- **Aisha Patel** — Tessellate — aisha@tessellate.io. Last in touch Sat Oct 17: in Messages\n- **Jordan Lee** — Tessellate — jordan@tessellate.io. Last in touch yesterday: in Messages\n\n## Recent threads\n- Sat Oct 17 · **Messages with Aisha Patel** — Aisha Patel: did you see my notes reply? Me: yes, sent you mine. it's so good Aisha Patel: 🥹\n- Sat Oct 17 · **Re: Onboarding v3 — review deck** — Aisha — Love the 3-step setup — this is the version. Two notes: the sample data should feel like a clinic, not a warehouse, and let's make \"skip for now\" more visible. Rest is…\n- Sat Oct 17 · **Onboarding v3 — review deck** — Hi Maya! Review deck for onboarding v3 is in Figma. Big changes: the guided setup is now 3 steps instead of 5, and empty states have real sample data. Would love your eyes before…\n- Sat Oct 10 · **Messages with Aisha Patel** — Me: tom loved the mockups, thank you Aisha Patel: yay!! 🥹\n- Tue Oct 20 · **Messages with Jordan Lee** — Jordan Lee: saw your note, adding the sso stuff to the 1:1 thursday Me: 👍 also bring the on-call plan for my nyc week\n- Tue Oct 20 · **1:1 Thursday** — Jordan — For tomorrow: v3 scope lock, the PM hiring loop, and Daniel's security questions. Anything else you want on there? – M\n\n## Open commitments\n- I'll take it to Ben.\n\n## Related notes & docs\n- **Q4 roadmap thoughts** (note, Sat Oct 3) — Q4 roadmap thoughts Bets 1. Onboarding v3 — guided setup in 3 steps, sample clinic data 2. Scheduling views GA (Meridian is the reference customer) 3.…\n- **v3 estimates** (email, Thu Oct 15) — Maya — rough estimates for onboarding v3 attached. 5 sprints if we cut the CSV importer, 7 with it. My vote is to cut it and ship the guided setup first. J\n- **Signal Summit notes** (note, Tue Sep 29) — Signal Summit — Austin - \"Onboarding is the product\" keynote — great framing for v3 - Three teams (clinic ops, home health, PT chain) all described…\n- **Product update — week of the pilot wrap** (email, Tue Oct 13) — …closed out strong — Fresno intake-to-visit is ~2 days. Review is on the calendar. - Onboarding v3: design is ~80%; Jordan's estimate is 5 sprints. Tight but…\n\n## Suggested agenda\n1. Review the 3-step guided setup process\n2. Discuss feedback on sample data and 'skip for now' visibility\n3. Confirm timeline and resource allocation for onboarding v3\n",
+   "actions": [
+    {
+     "label": "Open brief",
+     "type": "open",
+     "url": "~/Library/Application Support/Sentient/artifacts/briefs/2026-10-22-design-review-onboarding-v3-148.html",
+     "href": "/api/artifacts/briefs/2026-10-22-design-review-onboarding-v3-148.html"
+    },
+    {
+     "label": "Ask about it",
+     "type": "ask",
+     "question": "What should I know before “Design review: onboarding v3” with Aisha Patel, Jordan Lee?"
+    }
+   ],
+   "sources": [
+    148
+   ],
+   "due_ts": 1792685700.0,
+   "priority": 2,
+   "status": "new",
+   "created_at": 1792623041.773557,
+   "updated_at": 1792623081.037864
+  },
+  {
+   "id": 12,
+   "kind": "task",
+   "dedupe_key": "task:56:130b553986",
+   "title": "I'll have the product section to you by Friday",
+   "summary": "You said: “I'll have the product section to you by Friday” — to Ben Carter. Due Friday.",
+   "body_md": "- **I'll have the product section to you by Friday**\n- Due friday\n- To: Ben Carter\n- From: Re: Board deck — product section\n",
+   "actions": [
+    {
+     "label": "Remind me what I promised",
+     "type": "ask",
+     "question": "What exactly did I promise about “I'll have the product section to you by Friday”, to whom, and by when?"
+    },
+    {
+     "label": "Open the conversation",
+     "type": "open",
+     "url": "message://%3Cdemo.ben-board-re@tessellate.io%3E",
+     "href": "message://%3Cdemo.ben-board-re@tessellate.io%3E"
+    },
+    {
+     "label": "Done",
+     "type": "dismiss"
+    }
+   ],
+   "sources": [
+    56
+   ],
+   "due_ts": 1792728000.0,
+   "priority": 2,
+   "status": "new",
+   "created_at": 1792623041.7903821,
+   "updated_at": 1792623041.7903821
+  },
+  {
+   "id": 3,
+   "kind": "subscription",
+   "dedupe_key": "sub:ironworksclimbing:2026-10-28",
+   "title": "Ironworks Climbing renews Wed Oct 28 — $95.00/mo",
+   "summary": "Renews Wed Oct 28 for $95.00/mo.",
+   "body_md": "**Ironworks Climbing** — $95.00/mo\n- Renews: Wed Oct 28 (Wed Oct 28)\n- Manage: https://ironworksclimbing.com/members/account",
+   "actions": [
+    {
+     "label": "Cancel for me",
+     "type": "task",
+     "task": {
+      "kind": "cancel_subscription",
+      "title": "Cancel Ironworks Climbing",
+      "params": {
+       "service": "Ironworks Climbing",
+       "manage_url": "https://ironworksclimbing.com/members/account"
+      }
+     }
+    },
+    {
+     "label": "Keep",
+     "type": "dismiss"
+    }
+   ],
+   "sources": [
+    4
+   ],
+   "due_ts": 1793160000.0,
+   "priority": 2,
+   "status": "new",
+   "created_at": 1792623041.650412,
+   "updated_at": 1792623041.650412
+  },
+  {
+   "id": 4,
+   "kind": "subscription",
+   "dedupe_key": "sub:adobe:2026-10-30",
+   "title": "Adobe renews Fri Oct 30 — $19.99/mo",
+   "summary": "Renews Fri Oct 30 for $19.99/mo.",
+   "body_md": "**Adobe** — $19.99/mo\n- Renews: Fri Oct 30 (Fri Oct 30)\n- Manage: https://account.adobe.com/plans",
+   "actions": [
+    {
+     "label": "Cancel for me",
+     "type": "task",
+     "task": {
+      "kind": "cancel_subscription",
+      "title": "Cancel Adobe",
+      "params": {
+       "service": "Adobe",
+       "manage_url": "https://account.adobe.com/plans"
+      }
+     }
+    },
+    {
+     "label": "Keep",
+     "type": "dismiss"
+    }
+   ],
+   "sources": [
+    5
+   ],
+   "due_ts": 1793332800.0,
+   "priority": 2,
+   "status": "new",
+   "created_at": 1792623041.650453,
+   "updated_at": 1792623041.650453
+  },
+  {
+   "id": 10,
+   "kind": "expense",
+   "dedupe_key": "expense:task:1",
+   "title": "Expense report ready: $2,110.14 (8 receipts, Aug 27 – Sep 30)",
+   "summary": "I compiled 8 business receipts from Aug 27 – Sep 30 into a report ($2,110.14). It's waiting for your approval in Tasks; no submit URL is set, so approving just files it as done.",
+   "body_md": "Compiled 8 business receipts from Aug 27 – Sep 30, 2026: $2,110.14 total. Signal Summit $899.00; Southwest Airlines $386.96; Uber $38.40; Salt & Ember $86.20; Tacoria $18.75; ATX Yellow Cab $27.50; The Cedar Austin $612.18; Uber $41.15. No submit URL is set, so approving marks it done.",
+   "actions": [
+    {
+     "label": "Review report",
+     "type": "open",
+     "url": "~/Library/Application Support/Sentient/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.html",
+     "task_id": 1,
+     "href": "/api/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.html"
+    },
+    {
+     "label": "Not now",
+     "type": "dismiss"
+    }
+   ],
+   "sources": [
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    195
+   ],
+   "due_ts": null,
+   "priority": 2,
+   "status": "new",
+   "created_at": 1792623041.7895648,
+   "updated_at": 1792623041.7895648
+  }
+ ],
+ "now": 1792624649.0987442
+}

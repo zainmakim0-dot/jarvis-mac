@@ -175,17 +175,13 @@ def detect_meetings(llm: bool = True) -> list[dict]:
         with_txt = ", ".join(names) + (f" ({', '.join(orgs)})" if orgs else "")
         summary = when[:1].upper() + when[1:] + (f" with {with_txt}" if with_txt else "") + \
             (f" · {meta['location']}" if meta.get("location") else "") + ". Brief ready."
-        try:
-            end_ts = float(meta.get("end")) if meta.get("end") else ev["ts"] + 3600
-        except (TypeError, ValueError):
-            end_ts = ev["ts"] + 3600
         out.append({"kind": "meeting_prep", "dedupe_key": f"meeting:{ev['id']}",
                     "title": f"Prep: {ev['title']} ({when})", "summary": summary, "body_md": md,
                     "actions": [{"label": "Open brief", "type": "open", "url": str(path)},
                                 {"label": "Ask about it", "type": "ask",
                                  "question": f"What should I know before “{ev['title']}”"
                                              + (f" with {', '.join(names)}" if names else "") + "?"}],
-                    "sources": [ev["id"]], "due_ts": end_ts,
+                    "sources": [ev["id"]], "due_ts": ev["ts"],
                     "priority": 1 if external and ev["ts"] - now <= 30 * 3600 else 2})
     return out
 

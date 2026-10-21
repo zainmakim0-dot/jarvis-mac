@@ -1,0 +1,278 @@
+{
+ "briefing": {
+  "id": 1,
+  "day": "2026-10-21",
+  "body_md": "# Good evening, Maya\n\nYou have a critical deadline tomorrow to send the revised deck with pricing and the rollout plan to Priya Raman by Thursday morning. Additionally, prepare for the Northwind × Tessellate pilot review meeting at 10 AM tomorrow via Zoom. Don't forget to sign the \"Lease Renewal 2027 – 2741 Grand Ave #4B\" document by Monday and be aware that your PG&E bill of $142.37 is due on Monday as well.\n\n## Today · Wednesday, Oct 21\n- **11 AM** Product sync — with Jordan Lee, Aisha Patel · Fog Room\n\n## Tomorrow\n- **10 AM** Northwind × Tessellate — pilot review — with Priya Raman, Daniel Okafor, Jordan Lee · Zoom: https://zoom.us/j/8146603321 · *brief ready*\n- **11:30 AM** Design review: onboarding v3 — with Aisha Patel, Jordan Lee · Fog Room · *brief ready*\n- **2 PM** Coffee — Sam Whitfield (Halyard) — with Sam Whitfield · Linden Coffee, 412 Hayes St, San Francisco · *brief ready*\n- **4 PM** Maya / Jordan 1:1 — with Jordan Lee · Maya's desk\n\n## Prepared overnight\n- Meeting brief — Northwind × Tessellate — pilot review (tomorrow 10 AM)\n- Meeting brief — Coffee — Sam Whitfield (Halyard) (tomorrow 2 PM)\n- Itinerary — Trip to New York, Oct 27–30\n- Meeting brief — Design review: onboarding v3 (tomorrow 11:30 AM)\n- Expense report waiting for your approval — Aug 27 – Sep 30, 2026 — $2,110.14 (8 receipts)\n\n## Renewals\n- Calendly renews Friday — $12.00/mo\n- Netflix renews Sunday — $17.99/mo — Price going up from $15.49\n- Headspace renews Sun Nov 1 — $12.99/mo — You don't seem to use it — no sign of it in the last 60 days\n- Ironworks Climbing renews Wed Oct 28 — $95.00/mo\n- Adobe renews Fri Oct 30 — $19.99/mo\n\n## Travel\n- **Trip to New York, Oct 27–30** — United Airlines UA 1542 departs Tuesday 7:05 AM; Hotel Ardent SoHo booked. Missing: no hotel for the night of Thu Oct 29; no ride booked from JFK after you land (Tue Oct 27, 3:41 PM).\n\n## Commitments due\n- I'll send the revised deck with pricing and the rollout plan by Thursday morning — due tomorrow\n- I'll have the product section to you by Friday — due Friday\n\n## Also worth a look\n- “Lease Renewal 2027 – 2741 Grand Ave #4B” from Karen Liu is waiting for your signature (by Monday)\n- PG&E: $142.37 due Monday\n- Chase: $2,184.55 due Thu Oct 29\n- REI — arriving tomorrow\n- Amazon — delivered\n",
+  "created_at": 1792623104.567155
+ },
+ "last_run": {
+  "id": 1,
+  "kind": "overnight",
+  "started": 1792622994.951124,
+  "finished": 1792623104.569581,
+  "status": "ok",
+  "stats": {
+   "stages": {
+    "ingest": {
+     "new": 196,
+     "updated": 0,
+     "sources": {
+      "demo": "ok"
+     },
+     "errors": [],
+     "seconds": 0.04,
+     "status": "ok"
+    },
+    "index": {
+     "items": 196,
+     "chunks": 196,
+     "pending": 0,
+     "seconds": 3.51,
+     "status": "ok"
+    },
+    "extract": {
+     "items": 196,
+     "extractions": 66,
+     "pending": 0,
+     "seconds": 10.25,
+     "status": "ok"
+    },
+    "entities": {
+     "entities": 22,
+     "people": 17,
+     "profile_keys": 22,
+     "seconds": 0.01,
+     "status": "ok"
+    },
+    "voice": {
+     "built": true,
+     "samples": {
+      "email": 28,
+      "message": 57
+     },
+     "guide": "llm",
+     "seconds": 32.87,
+     "status": "ok"
+    },
+    "sidekick": {
+     "cards": 13,
+     "open": {
+      "task": 2,
+      "digest": 1,
+      "meeting_prep": 3,
+      "subscription": 5,
+      "travel": 1,
+      "expense": 1
+     },
+     "errors": [],
+     "seconds": 0.17,
+     "status": "ok"
+    },
+    "prep": {
+     "briefs": 3,
+     "seconds": 39.25,
+     "status": "ok"
+    },
+    "briefing": {
+     "chars": 2275,
+     "seconds": 23.53,
+     "status": "ok"
+    }
+   },
+   "seconds": 109.62,
+   "items": 196,
+   "cards_open": 13
+  }
+ },
+ "prepared": {
+  "cards": [
+   {
+    "id": 8,
+    "kind": "meeting_prep",
+    "title": "Prep: Coffee — Sam Whitfield (Halyard) (tomorrow 2 PM)",
+    "status": "new",
+    "priority": 1,
+    "due_ts": 1792694700.0,
+    "created_at": 1792623041.77384,
+    "updated_at": 1792623063.2790651,
+    "actions": [],
+    "sources": []
+   },
+   {
+    "id": 6,
+    "kind": "meeting_prep",
+    "title": "Prep: Northwind × Tessellate — pilot review (tomorrow 10 AM)",
+    "status": "new",
+    "priority": 1,
+    "due_ts": 1792680300.0,
+    "created_at": 1792623041.773317,
+    "updated_at": 1792623054.0645618,
+    "actions": [],
+    "sources": []
+   },
+   {
+    "id": 13,
+    "kind": "digest",
+    "title": "Also worth a look: 1 to sign, 2 bills due, 2 deliveries",
+    "status": "new",
+    "priority": 1,
+    "due_ts": 1792641600.0,
+    "created_at": 1792623041.790964,
+    "updated_at": 1792623041.790964,
+    "actions": [],
+    "sources": []
+   },
+   {
+    "id": 11,
+    "kind": "task",
+    "title": "I'll send the revised deck with pricing and the rollout plan by Thursday morning",
+    "status": "new",
+    "priority": 1,
+    "due_ts": 1792641600.0,
+    "created_at": 1792623041.7903428,
+    "updated_at": 1792623041.7903428,
+    "actions": [],
+    "sources": []
+   },
+   {
+    "id": 9,
+    "kind": "travel",
+    "title": "Trip to New York, Oct 27–30",
+    "status": "new",
+    "priority": 1,
+    "due_ts": 1793411280.0,
+    "created_at": 1792623041.776095,
+    "updated_at": 1792623041.776095,
+    "actions": [],
+    "sources": []
+   },
+   {
+    "id": 5,
+    "kind": "subscription",
+    "title": "Headspace renews Sun Nov 1 — $12.99/mo",
+    "status": "new",
+    "priority": 1,
+    "due_ts": 1793505600.0,
+    "created_at": 1792623041.6505768,
+    "updated_at": 1792623041.6505768,
+    "actions": [],
+    "sources": []
+   },
+   {
+    "id": 2,
+    "kind": "subscription",
+    "title": "Netflix renews Sunday — $17.99/mo",
+    "status": "new",
+    "priority": 1,
+    "due_ts": 1792900800.0,
+    "created_at": 1792623041.65029,
+    "updated_at": 1792623041.65029,
+    "actions": [],
+    "sources": []
+   },
+   {
+    "id": 1,
+    "kind": "subscription",
+    "title": "Calendly renews Friday — $12.00/mo",
+    "status": "new",
+    "priority": 1,
+    "due_ts": 1792728000.0,
+    "created_at": 1792623041.6499572,
+    "updated_at": 1792623041.6499572,
+    "actions": [],
+    "sources": []
+   },
+   {
+    "id": 7,
+    "kind": "meeting_prep",
+    "title": "Prep: Design review: onboarding v3 (tomorrow 11:30 AM)",
+    "status": "new",
+    "priority": 2,
+    "due_ts": 1792685700.0,
+    "created_at": 1792623041.773557,
+    "updated_at": 1792623081.037864,
+    "actions": [],
+    "sources": []
+   },
+   {
+    "id": 12,
+    "kind": "task",
+    "title": "I'll have the product section to you by Friday",
+    "status": "new",
+    "priority": 2,
+    "due_ts": 1792728000.0,
+    "created_at": 1792623041.7903821,
+    "updated_at": 1792623041.7903821,
+    "actions": [],
+    "sources": []
+   },
+   {
+    "id": 10,
+    "kind": "expense",
+    "title": "Expense report ready: $2,110.14 (8 receipts, Aug 27 – Sep 30)",
+    "status": "new",
+    "priority": 2,
+    "due_ts": null,
+    "created_at": 1792623041.7895648,
+    "updated_at": 1792623041.7895648,
+    "actions": [],
+    "sources": []
+   },
+   {
+    "id": 4,
+    "kind": "subscription",
+    "title": "Adobe renews Fri Oct 30 — $19.99/mo",
+    "status": "new",
+    "priority": 2,
+    "due_ts": 1793332800.0,
+    "created_at": 1792623041.650453,
+    "updated_at": 1792623041.650453,
+    "actions": [],
+    "sources": []
+   },
+   {
+    "id": 3,
+    "kind": "subscription",
+    "title": "Ironworks Climbing renews Wed Oct 28 — $95.00/mo",
+    "status": "new",
+    "priority": 2,
+    "due_ts": 1793160000.0,
+    "created_at": 1792623041.650412,
+    "updated_at": 1792623041.650412,
+    "actions": [],
+    "sources": []
+   }
+  ],
+  "tasks": [
+   {
+    "id": 2,
+    "kind": "fill_form",
+    "title": "Fill form at http://127.0.0.1:49619/signup",
+    "status": "done",
+    "artifacts": [],
+    "created_at": 1792623674.802617
+   },
+   {
+    "id": 1,
+    "kind": "expense_report",
+    "title": "Expense report Aug 27 – Sep 30, 2026 — $2,110.14 (8 receipts)",
+    "status": "awaiting_approval",
+    "artifacts": [
+     {
+      "label": "Expense report",
+      "path": "~/Library/Application Support/Sentient/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.html",
+      "url": "/api/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.html"
+     },
+     {
+      "label": "Expense report (CSV)",
+      "path": "~/Library/Application Support/Sentient/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.csv",
+      "url": "/api/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.csv"
+     }
+    ],
+    "created_at": 1792623041.7881038
+   }
+  ],
+  "artifacts": []
+ },
+ "now": 1792624649.0849888
+}
