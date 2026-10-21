@@ -214,3 +214,37 @@ def test_browser_redirects_and_websockets_cannot_reach_local_network():
         ex.close()
         site.shutdown()
         other.shutdown()
+
+
+def test_browser_launch_disables_unproxied_udp(monkeypatch):
+    seen = {}
+
+    class Ctx:
+        pages = []
+
+        def on(self, *a):
+            pass
+
+        def route(self, *a):
+            pass
+
+        def new_page(self):
+            raise RuntimeError("stop here")
+
+    class Chromium:
+        def launch_persistent_context(self, profile, **kw):
+            seen.update(kw)
+            return Ctx()
+
+    ex = WebExecutor(headless=True)
+    ex._pw = type("PW", (), {"chromium": Chromium(), "stop": lambda self: None})()
+    monkeypatch.setattr("playwright.sync_api.sync_playwright", lambda: type("S", (), {"start": lambda self: ex._pw})())
+    try:
+        ex.start(None)
+    except Exception:  # noqa: BLE001 — the fake context stops the start early
+        pass
+    finally:
+        ex.close()
+    args = " ".join(seen.get("args", []))
+    assert "disable_non_proxied_udp" in args and "--disable-quic" in args
+    assert seen.get("proxy", {}).get("server", "").startswith("socks5://127.0.0.1:")

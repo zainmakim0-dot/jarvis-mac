@@ -156,7 +156,10 @@ class WebExecutor(Executor):
                 try:
                     self.ctx = self._pw.chromium.launch_persistent_context(
                         str(profile), headless=bool(self.headless), viewport=VIEWPORT, accept_downloads=False,
-                        args=["--no-first-run", "--no-default-browser-check", "--disable-features=Translate"],
+                        args=["--no-first-run", "--no-default-browser-check", "--disable-features=Translate",
+                              # UDP never goes through the SOCKS guard: no WebRTC UDP, no QUIC
+                              "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                              "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--disable-quic"],
                         proxy=self._proxy.chrome_proxy(), **kw)
                     self.browser_label = label
                     break
