@@ -26,7 +26,7 @@ form={method, action, submit_name}; desktop: role, name, value). It may be None.
 from __future__ import annotations
 
 import re
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 from .. import config
 
@@ -140,15 +140,20 @@ def _quote(el: dict) -> str:
 
 
 def _url_rest(url: str) -> str:
-    """Path + query + fragment of `url` (the host is dropped: "book.example.com" is not a verb)."""
-    u = (url or "").strip()
-    if "://" in u:
-        rest = u.split("://", 1)[1]
-        return "/" + rest.split("/", 1)[1] if "/" in rest else ""
-    if u.startswith("//"):
-        rest = u[2:]
-        return "/" + rest.split("/", 1)[1] if "/" in rest else ""
-    return u
+    """Path + query + fragment of `url` (the host is dropped: "book.example.com" is not a verb).
+    Parsed the way a browser parses it (WHATWG treats "\\" like "/" in http(s) URLs, and
+    percent-escapes in the path are decoded) so the checks see the URL the browser will open."""
+    u = (url or "").strip().replace("\\", "/")
+    if "://" in u or u.startswith("//"):
+        p = urlsplit(u if "://" in u else "https:" + u)
+        rest = p.path or ""
+        if p.query:
+            rest += "?" + p.query
+        if p.fragment:
+            rest += "#" + p.fragment
+    else:
+        rest = u
+    return unquote(rest)
 
 
 def url_reason(url: str) -> str | None:
@@ -200,7 +205,7 @@ def _form_reason(form: dict | None, label: str, who: str) -> str | None:
     if not form:
         return None
     action = form.get("action") or ""
-    if CONSEQUENTIAL_URL.search(action.split("://", 1)[-1]):
+    if CONSEQUENTIAL_URL.search(_url_rest(action)):
         return f"{who} sends the form to {action}, which looks like a checkout/confirmation step"
     if (form.get("method") or "get").lower() == "post" and not SAFE_LABELS.search(label or ""):
         return f"{who} submits a form (it sends your data to the site)"
@@ -259,6 +264,10 @@ def needs_approval(action: dict, element: dict | None, executor: str | None = No
         if is_desktop(element, executor) and base in ("Enter", "NumpadEnter"):
             # in native apps Return sends (Messages, Mail), runs (Terminal) or confirms dialogs
             return f"Pressing {norm} in a Mac app can send, run or confirm something"
+        if not element and base in ACTIVATE_BASES and not is_desktop(element, executor):
+            # we can't tell what has focus (e.g. a control inside a cross-origin frame): it could be a
+            # Pay button or a form's submit, so ask
+            return f"Pressing {norm} where Sentient can't see what has focus could submit or confirm something"
         if _activatable(el):
             if base in ACTIVATE_BASES:
                 # Enter/Space (with any modifiers) on a focused button or link activates it: same as clicking it

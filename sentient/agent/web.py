@@ -106,7 +106,7 @@ class WebExecutor(Executor):
     kind = "web"
 
     def __init__(self, task_id: int | None = None, headless: bool | None = None, channel: str | None = None,
-                 glide_ms: int | None = None, start_url: str | None = None):
+                 glide_ms: int | None = None, start_url: str | None = None, trust_start_host: bool = True):
         s = _agent_settings()
         self.task_id = task_id
         self.headless = s.get("headless", False) if headless is None else headless
@@ -128,7 +128,10 @@ class WebExecutor(Executor):
         self._new_pages: list = []
         self._blocked: list[tuple[str, str]] = []
         # local / private hosts are only reachable when the task itself starts there (netguard)
-        self.allowed_hosts: set[str] = hosts_for(start_url)
+        # ...but only for a start URL the user gave. Tasks Sidekick made from a card carry URLs taken
+        # from email (a manage-subscription link), which must not open the door to the local network.
+        self.trust_start_host = trust_start_host
+        self.allowed_hosts: set[str] = hosts_for(start_url) if trust_start_host else set()
         self.browser_label = ""
 
     # ------------------------------------------------------------ lifecycle
@@ -177,7 +180,8 @@ class WebExecutor(Executor):
         self._attach(self.page)
         self._new_pages.clear()
         if start_url:
-            self.allowed_hosts |= hosts_for(start_url)
+            if self.trust_start_host:
+                self.allowed_hosts |= hosts_for(start_url)
             try:
                 self._goto(start_url)
             except ActionError as e:
@@ -266,7 +270,9 @@ class WebExecutor(Executor):
             prob = None
             if is_dashboard(url):
                 prob = "That is Sentient's own dashboard — the agent is never allowed to open it."
-            elif req.is_navigation_request():
+            elif url.startswith(("http://", "https://")):
+                # every request, not just navigations: a page's fetch()/img/iframe must not reach
+                # this Mac or the local network either
                 prob = url_problem(url, self.allowed_hosts)
             if prob:
                 if req.is_navigation_request():
@@ -456,8 +462,17 @@ class WebExecutor(Executor):
 
     def focused(self) -> dict | None:
         try:
-            ref = self._live_page().evaluate(
-                "() => { const a = document.activeElement; return a ? a.getAttribute('data-sentient-ref') : null }")
+            # follow focus into (same-origin) frames; a cross-origin frame stays opaque → None,
+            # and the policy then treats Enter/Space as needing approval
+            ref = self._live_page().evaluate("""() => {
+                let a = document.activeElement;
+                for (let i = 0; i < 10 && a && (a.tagName === 'IFRAME' || a.tagName === 'FRAME'); i++) {
+                    let doc = null;
+                    try { doc = a.contentDocument; } catch (e) { doc = null; }
+                    if (!doc) return null;
+                    a = doc.activeElement;
+                }
+                return a ? a.getAttribute('data-sentient-ref') : null }""")
             return self._elements.get(int(ref)) if ref else None
         except Exception:  # noqa: BLE001
             return None

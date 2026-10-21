@@ -141,7 +141,7 @@ function approvalCard(t) {
     h("div.approval-form", answer, h("div.approval-buttons", cancelBtn, sendBtn)));
     return card;
   }
-  if (p.type === "report") {
+  if (p.type === "report" || p.type === "review") {
     const files = (t.artifacts || []).filter((a) => a.url);
     const reportUrl = p.report_url || files[0]?.url;
     const approveBtn = button(t.params?.submit_url ? "Approve and submit" : "Approve", { kind: "primary", ico: "check" });

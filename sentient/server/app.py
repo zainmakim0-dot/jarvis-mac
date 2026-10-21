@@ -111,8 +111,12 @@ def _task(t: dict, with_steps: bool = False) -> dict:
     if isinstance(pending, dict):
         pending = dict(pending)
         pending["screenshot_url"] = _artifact_url(pending.get("screenshot"))
-        if pending.get("report_path"):
-            pending["report_url"] = _artifact_url(pending.get("report_path"))
+        params = t.get("params") if isinstance(t.get("params"), dict) else {}
+        report = (pending.get("report_path") or pending.get("report") or params.get("report_html")
+                  or params.get("report_path"))
+        if report:
+            pending["report_path"] = report
+            pending["report_url"] = _artifact_url(report)
         t["pending"] = pending
     arts = t.get("artifacts") if isinstance(t.get("artifacts"), list) else []
     t["artifacts"] = [dict(a, url=_artifact_url(a.get("path"))) if isinstance(a, dict)
@@ -374,6 +378,8 @@ def create_app(port: int | None = None) -> FastAPI:
             resp.headers["Content-Security-Policy"] = "sandbox; default-src 'self' 'unsafe-inline' data:"
         if request.url.path.startswith("/api/"):
             resp.headers["Cache-Control"] = "no-store"
+        elif request.url.path.startswith("/static/") or request.url.path == "/":
+            resp.headers["Cache-Control"] = "no-cache"   # revalidate (ETag) so updates show up at once
         return resp
 
     @app.exception_handler(Unavailable)

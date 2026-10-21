@@ -38,6 +38,8 @@ Rules:
 - If the context does not contain the answer, say plainly that you couldn't find it in their data
   (you may mention what related things you did find).
 - Be brief and direct: one to four sentences, or a short bullet list when listing several things.
+- When the question asks for several things ("what did I promise", "which subscriptions", "what's on"),
+  list EVERY matching item in the context, not just the first or most relevant one.
 - Write dates in a friendly way relative to today (e.g. "next Tuesday, Oct 27").
 - Address the user as "you"."""
 
@@ -106,6 +108,11 @@ def _fact_line(x: dict) -> str:
     d = x.get("data") if isinstance(x.get("data"), dict) else {}
     kind = x["kind"]
     keep = {k: v for k, v in d.items() if v not in (None, "", [], {})}
+    if kind == "task":
+        # a commitment the user made; "from" is the person who asked, i.e. who it is owed to
+        kind = "commitment the user made"
+        if "from" in keep:
+            keep["promised_to"] = keep.pop("from")
     return f"{kind}: " + "; ".join(f"{k}={v}" for k, v in keep.items())
 
 

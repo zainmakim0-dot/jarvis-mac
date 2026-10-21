@@ -45,6 +45,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from email.utils import parseaddr
@@ -403,12 +404,30 @@ class Ctx:
 
 # ---------------------------------------------------------------- rules: subscriptions
 
+def _public_https(url: str) -> bool:
+    """A manage link the agent may later open: https, a real public-looking hostname (no IP
+    literals, localhost, .local/.internal names, ports or credentials). Emails are untrusted."""
+    try:
+        p = urlsplit(url.replace("\\", "/"))
+        host = (p.hostname or "").lower().rstrip(".")
+        port = p.port
+    except ValueError:
+        return False
+    if p.scheme != "https" or not host or "." not in host or p.username or p.password or port not in (None, 443):
+        return False
+    if re.fullmatch(r"[\d.]+|\[?[0-9a-f:]+\]?", host):
+        return False
+    return not re.search(r"(^|\.)(localhost|local|internal|intranet|lan|home|corp|arpa|test|invalid)$", host)
+
+
 def _manage_url(text: str, service: str) -> str | None:
     for m in RE_URL.finditer(text):
         line_start = text.rfind("\n", 0, m.start()) + 1
         ctx = text[max(line_start, m.start() - 80):m.start()].lower()
-        if re.search(r"manage|cancel|account|membership|subscription|billing|plan|freeze|change", ctx):
-            return m.group(0).rstrip(".,;")
+        url = m.group(0).rstrip(".,;")
+        if re.search(r"manage|cancel|account|membership|subscription|billing|plan|freeze|change", ctx) \
+                and _public_https(url):
+            return url
     s = service.lower()
     for k, url in KNOWN_MANAGE.items():
         if k == s or (len(k) > 3 and k in s) or (len(s) > 3 and s in k):

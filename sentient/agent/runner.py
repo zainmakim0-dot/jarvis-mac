@@ -138,7 +138,8 @@ def _make_executor(task: dict) -> Executor:
         from .desktop import DesktopExecutor
         return DesktopExecutor(task_id=task["id"], app=(task.get("params") or {}).get("app"))
     from .web import WebExecutor
-    return WebExecutor(task_id=task["id"], start_url=workflows.start_url_for(task["kind"], task.get("params") or {}))
+    return WebExecutor(task_id=task["id"], start_url=workflows.start_url_for(task["kind"], task.get("params") or {}),
+                       trust_start_host=task.get("card_id") is None)
 
 
 def _report_text(path: str | None, limit: int = 4000) -> str:
