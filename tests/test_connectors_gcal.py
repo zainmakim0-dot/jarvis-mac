@@ -138,3 +138,26 @@ def test_hostile_rrule_is_capped():
     evs, _ = gcal.components(gcal.unfold(text))
     out = gcal.expand(evs, (now - timedelta(days=30)).astimezone(), (now + timedelta(days=120)).astimezone())
     assert len(out) <= gcal.MAX_INSTANCES and time.monotonic() - t0 < 5
+
+
+def test_old_hourly_rule_is_bounded_and_truncation_blocks_deletion():
+    import time
+    now = datetime.now()
+    hourly = "\r\n".join(["BEGIN:VEVENT", "UID:h@google.com", "DTSTART:20000101T000000Z", "RRULE:FREQ=HOURLY",
+                           "SUMMARY:hourly since 2000", "END:VEVENT"])
+    info = {}
+    t0 = time.monotonic()
+    evs, _ = gcal.components(gcal.unfold(f"BEGIN:VCALENDAR\r\n{hourly}\r\nEND:VCALENDAR\r\n"))
+    gcal.expand(evs, (now - timedelta(days=30)).astimezone(), (now + timedelta(days=120)).astimezone(), info)
+    assert info.get("truncated") and time.monotonic() - t0 < gcal.FEED_BUDGET_S + 2
+
+    # a normal event is synced, then a truncated feed arrives without it: it must NOT be deleted
+    good = feed(now)
+    c = gcal.GoogleCalendarConnector(urls=[URL], fetch=lambda u: good)
+    for it in c.fetch(None, 0):
+        store.upsert_item(it)
+    n = store.counts_by_source()["google_calendar"]
+    bad = f"BEGIN:VCALENDAR\r\n{hourly}\r\nEND:VCALENDAR\r\n"
+    c2 = gcal.GoogleCalendarConnector(urls=[URL], fetch=lambda u: bad)
+    list(c2.fetch(None, 0))
+    assert store.counts_by_source()["google_calendar"] == n

@@ -28,6 +28,8 @@ PAST_DAYS = 30
 AHEAD_DAYS = 120
 MAX_INSTANCES = 2000          # per recurring event
 MAX_TOTAL = 20000             # per feed
+MAX_STEPS = 50_000            # occurrences walked per recurring event (from its DTSTART), kept or not
+FEED_BUDGET_S = 10.0          # wall-clock per feed
 GOOGLE_HOST = "calendar.google.com"
 
 
@@ -131,8 +133,14 @@ def _attendee(params: dict, value: str) -> dict:
     return {"name": unescape(params.get("CN", "")) or email, "email": email if "@" in email else ""}
 
 
-def expand(events: list[list[tuple[str, dict, str]]], start: datetime, end: datetime) -> list[dict]:
-    """Concrete event instances in [start, end): recurring events expanded, overrides and cancellations applied."""
+def expand(events: list[list[tuple[str, dict, str]]], start: datetime, end: datetime,
+           info: dict | None = None) -> list[dict]:
+    """Concrete event instances in [start, end): recurring events expanded, overrides and cancellations applied.
+    Bounded work (MAX_STEPS per event, FEED_BUDGET_S overall); if anything was cut short, info["truncated"]
+    is set so the caller doesn't treat missing events as deleted."""
+    import time as _time
+    info = info if info is not None else {}
+    deadline = _time.monotonic() + FEED_BUDGET_S
     masters: dict[str, dict] = {}
     overrides: dict[tuple[str, float], dict] = {}
     for props in events:
@@ -181,6 +189,9 @@ def expand(events: list[list[tuple[str, dict, str]]], start: datetime, end: date
     for uid, ev in masters.items():
         length = ev["end"] - ev["start"]
         if ev["rrule"]:
+            if re.search(r"FREQ=(SECONDLY|MINUTELY)", ev["rrule"], re.I):
+                info["truncated"] = True      # no real calendar repeats every second/minute; don't try
+                continue
             try:
                 rs = rrulestr(ev["rrule"], dtstart=ev["start"], forceset=True)
             except (ValueError, TypeError):
@@ -189,16 +200,22 @@ def expand(events: list[list[tuple[str, dict, str]]], start: datetime, end: date
                 rs.rdate(d)
             for d in ev["exdates"]:
                 rs.exdate(d)
-            # lazily, with hard stops: a hostile RRULE (FREQ=SECONDLY...) can't blow up time or memory
+            # walk the occurrences from DTSTART with hard stops on work, kept instances and time
             starts = []
-            for s in rs.xafter(start - length, inc=True):
-                if s >= end or len(starts) >= MAX_INSTANCES:
+            lo = start - length
+            for steps, s in enumerate(rs):
+                if s >= end:
                     break
-                starts.append(s)
+                if steps >= MAX_STEPS or len(starts) >= MAX_INSTANCES or _time.monotonic() > deadline:
+                    info["truncated"] = True
+                    break
+                if s >= lo:
+                    starts.append(s)
         else:
             starts = [ev["start"]] if ev["start"] < end and ev["start"] + length >= start else []
         for s in starts:
             if len(out) >= MAX_TOTAL:
+                info["truncated"] = True
                 break
             inst = overrides.pop((uid, s.timestamp()), None)
             e = dict(inst or ev, start=(inst or {}).get("start", s))
@@ -283,15 +300,22 @@ class GoogleCalendarConnector(Connector):
         lo = (now - timedelta(days=PAST_DAYS)).replace(hour=0, minute=0, second=0, microsecond=0)
         hi = now + timedelta(days=AHEAD_DAYS)
         seen: set[str] = set()
+        info: dict = {}
         for url in self.urls():
             text = self._fetch(url)
             if "BEGIN:VCALENDAR" not in text[:2000]:
                 raise RuntimeError("The calendar address didn't return a calendar (check you copied the iCal address)")
             evs, calname = components(unfold(text))
-            for ev in expand(evs, lo, hi):
+            for ev in expand(evs, lo, hi, info):
                 item = self._item(ev, calname or "Google Calendar")
                 seen.add(item.ext_id)
                 yield item
+        if info.get("truncated"):
+            # we didn't see everything, so "missing" doesn't mean "deleted": keep what we have
+            store.log_activity("ingest", "Google Calendar: some repeating events were too large to read in full; "
+                               "nothing was removed this time")
+            self.new_cursor = now.isoformat(timespec="seconds")
+            return
         # events in the window that disappeared from Google (deleted / cancelled / moved out)
         conn = db.get()
         stale = [r["ext_id"] for r in conn.execute(
