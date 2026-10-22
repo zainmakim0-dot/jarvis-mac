@@ -20,6 +20,7 @@ MODULES = {
     "messages": ("messages", "MessagesConnector"),
     "notes": ("notes", "NotesConnector"),
     "calendar": ("calendar", "CalendarConnector"),
+    "google_calendar": ("gcal", "GoogleCalendarConnector"),
     "files": ("files", "FilesConnector"),
     "screenshots": ("screenshots", "ScreenshotsConnector"),
     "demo": ("demo", "DemoConnector"),

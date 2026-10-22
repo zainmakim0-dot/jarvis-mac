@@ -731,6 +731,18 @@ final class AppModel {
         }
     }
 
+    /// Connect Google Calendar through its secret iCal address(es), then read it right away.
+    func setGoogleCalendar(_ urls: [String]) {
+        Task {
+            let ok = await patchSettings(["google_calendar": ["ics_urls": urls],
+                                          "sources": ["google_calendar": !urls.isEmpty]], area: "gcal")
+            if ok {
+                await refreshStatus(full: true)
+                if !urls.isEmpty { runOvernight(message: "Reading your Google Calendar now.") }
+            }
+        }
+    }
+
     func setSource(_ name: String, enabled: Bool) {
         Task {
             if await patchSettings(["sources": [name: enabled]]) { await refreshStatus(full: true) }

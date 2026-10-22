@@ -44,11 +44,14 @@ DEFAULTS: dict = {
         "mail": True,
         "messages": True,
         "notes": True,
-        "calendar": True,
+        "calendar": False,          # Apple Calendar (EventKit); off: Google Calendar is read directly
+        "google_calendar": True,    # needs google_calendar.ics_urls
         "files": True,
         "screenshots": True,
         "demo": False,
     },
+    # Google Calendar: each calendar's "Secret address in iCal format" (Settings › Integrate calendar).
+    "google_calendar": {"ics_urls": []},
     "files": {
         "folders": ["~/Documents", "~/Desktop", "~/Downloads"],
         "extensions": [".txt", ".md", ".pdf", ".csv", ".rtf", ".html", ".json"],

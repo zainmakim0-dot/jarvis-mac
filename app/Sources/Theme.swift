@@ -91,6 +91,7 @@ struct KindStyle {
         case "messages": return .init(symbol: "message.fill", color: Color(nsColor: .systemGreen))
         case "notes": return .init(symbol: "note.text", color: Color(nsColor: .systemYellow))
         case "calendar": return .init(symbol: "calendar", color: Color(nsColor: .systemRed))
+        case "google_calendar": return .init(symbol: "calendar.badge.clock", color: Color(nsColor: .systemBlue))
         case "files": return .init(symbol: "folder.fill", color: Color(nsColor: .systemCyan))
         case "screenshots": return .init(symbol: "camera.viewfinder", color: Color(nsColor: .systemPurple))
         case "demo": return .init(symbol: "theatermasks.fill", color: Color(nsColor: .systemOrange))

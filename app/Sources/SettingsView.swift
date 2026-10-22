@@ -89,6 +89,72 @@ struct SettingsGroup<Content: View>: View {
 
 // MARK: - Sources
 
+/// Google Calendar is read from each calendar's secret iCal address (no Google sign-in needed).
+struct GoogleCalendarRow: View {
+    @Environment(AppModel.self) private var model
+    let source: SourceRow
+    @State private var draft = ""
+
+    private var urls: [String] { model.settings?.settings.google_calendar?.ics_urls ?? [] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SettingRow(icon: KindStyle.source("google_calendar"), title: "Google Calendar",
+                       subtitle: subtitle, subtitleColor: problem ? Theme.warning : nil) {
+                if !urls.isEmpty {
+                    Button("Remove") { model.setGoogleCalendar([]) }
+                        .buttonStyle(PillButtonStyle(kind: .plain))
+                }
+            }
+            if urls.isEmpty || !draft.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("In Google Calendar: Settings › your calendar › Integrate calendar › copy “Secret address in iCal format” and paste it here. It stays on this Mac.")
+                        .font(.caption11).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 6) {
+                        PanelTextField(placeholder: "https://calendar.google.com/calendar/ical/…/basic.ics",
+                                       text: $draft, monospaced: true, onSubmit: save)
+                        Button("Connect", action: save)
+                            .buttonStyle(PillButtonStyle(kind: .prominent))
+                            .disabled(!valid)
+                    }
+                    Button("Open Google Calendar settings") {
+                        _ = SafeOpen.link(URL(string: "https://calendar.google.com/calendar/r/settings")!)
+                    }
+                    .buttonStyle(.link).font(.caption11)
+                    if let e = model.errors["gcal"] { Banner(tone: .error, text: e) }
+                }
+                .padding(.leading, 46).padding(.trailing, 12).padding(.bottom, 8)
+            } else {
+                Button("Add another calendar") { draft = " " }
+                    .buttonStyle(.link).font(.caption11)
+                    .padding(.leading, 46).padding(.bottom, 8)
+            }
+        }
+    }
+
+    private var valid: Bool {
+        let u = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return u.hasPrefix("https://") && u.hasSuffix(".ics")
+    }
+
+    private func save() {
+        guard valid else { return }
+        let u = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        model.setGoogleCalendar(Array(Set(urls + [u])).sorted())
+        draft = ""
+    }
+
+    private var problem: Bool { !urls.isEmpty && ["unavailable", "error"].contains(source.status ?? "") }
+
+    private var subtitle: String {
+        if urls.isEmpty { return "Not connected" }
+        if problem { return source.detail ?? "Couldn't read it" }
+        let n = urls.count == 1 ? "1 calendar" : "\(urls.count) calendars"
+        return "\(n) · \(source.items ?? 0) events"
+    }
+}
+
 struct SourcesSection: View {
     @Environment(AppModel.self) private var model
 
@@ -102,6 +168,9 @@ struct SourcesSection: View {
             }
             ForEach(Array(rows.enumerated()), id: \.element.name) { i, s in
                 if i > 0 { RowDivider(inset: 46) }
+                if s.name == "google_calendar" {
+                    GoogleCalendarRow(source: s)
+                } else {
                 SettingRow(icon: KindStyle.source(s.name), title: Format.sourceName(s.name),
                            subtitle: subtitle(s), subtitleColor: problem(s) ? Theme.warning : nil) {
                     Switch(isOn: Binding(
@@ -110,6 +179,7 @@ struct SourcesSection: View {
                             model.settings?.settings.sources?[s.name] = on
                             model.setSource(s.name, enabled: on)
                         }))
+                }
                 }
             }
             if let e = model.errors["sources"] { Banner(tone: .error, text: e).padding(10) }

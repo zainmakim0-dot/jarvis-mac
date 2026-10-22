@@ -245,6 +245,11 @@ def validate_settings_patch(patch: Any, defaults: dict | None = None, path: str 
             raise ValueError(f"{key} must be {_type_name(d)}")
         if key.startswith("overnight.window_") and not _TIME_RE.match(v):
             raise ValueError(f"{key} must be a 24-hour time like 00:30")
+        if key == "google_calendar.ics_urls":
+            from ..connectors.gcal import valid_url
+            bad = [u for u in v if not valid_url(u)]
+            if bad:
+                raise ValueError("A Google Calendar address must be the secret iCal address (https://….ics)")
         if key.startswith("models."):
             provider, _, name = v.partition(":")
             if not name or provider not in MODEL_PROVIDERS:

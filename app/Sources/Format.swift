@@ -92,6 +92,8 @@ enum Format {
     static func sourceName(_ s: String) -> String {
         switch s {
         case "demo": return "Demo persona"
+        case "calendar": return "Apple Calendar"
+        case "google_calendar": return "Google Calendar"
         default: return humanize(s)
         }
     }

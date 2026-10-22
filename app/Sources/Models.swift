@@ -244,6 +244,10 @@ struct ProfileResponse: Codable, Sendable {
     var facts: [ProfileFact]
 }
 
+struct GoogleCalendarSettings: Codable, Hashable, Sendable {
+    var ics_urls: [String]?
+}
+
 struct DoubleTapSettings: Codable, Hashable, Sendable {
     var enabled: Bool?
     var key: String?
@@ -264,6 +268,7 @@ struct Settings: Codable, Hashable, Sendable {
     var allow_cloud: Bool?
     var server: ServerSettings?
     var doubletap: DoubleTapSettings?
+    var google_calendar: GoogleCalendarSettings?
 }
 
 struct SettingsResponse: Codable, Sendable {
