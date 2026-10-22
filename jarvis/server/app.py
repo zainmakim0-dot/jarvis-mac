@@ -249,7 +249,8 @@ def validate_settings_patch(patch: Any, defaults: dict | None = None, path: str 
             from ..connectors.gcal import valid_url
             bad = [u for u in v if not valid_url(u)]
             if bad:
-                raise ValueError("A Google Calendar address must be the secret iCal address (https://….ics)")
+                raise ValueError("A Google Calendar address must be its secret iCal address "
+                                 "(https://calendar.google.com/calendar/ical/…/basic.ics)")
         if key.startswith("models."):
             provider, _, name = v.partition(":")
             if not name or provider not in MODEL_PROVIDERS:

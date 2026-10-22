@@ -26,7 +26,9 @@ from . import Connector
 
 PAST_DAYS = 30
 AHEAD_DAYS = 120
-MAX_INSTANCES = 2000
+MAX_INSTANCES = 2000          # per recurring event
+MAX_TOTAL = 20000             # per feed
+GOOGLE_HOST = "calendar.google.com"
 
 
 def _local() -> timezone | ZoneInfo:
@@ -187,10 +189,17 @@ def expand(events: list[list[tuple[str, dict, str]]], start: datetime, end: date
                 rs.rdate(d)
             for d in ev["exdates"]:
                 rs.exdate(d)
-            starts = rs.between(start - length, end, inc=True)[:MAX_INSTANCES]
+            # lazily, with hard stops: a hostile RRULE (FREQ=SECONDLY...) can't blow up time or memory
+            starts = []
+            for s in rs.xafter(start - length, inc=True):
+                if s >= end or len(starts) >= MAX_INSTANCES:
+                    break
+                starts.append(s)
         else:
             starts = [ev["start"]] if ev["start"] < end and ev["start"] + length >= start else []
         for s in starts:
+            if len(out) >= MAX_TOTAL:
+                break
             inst = overrides.pop((uid, s.timestamp()), None)
             e = dict(inst or ev, start=(inst or {}).get("start", s))
             if inst is None:
@@ -215,8 +224,15 @@ def _duration(v: str) -> timedelta | None:
 
 
 def valid_url(url: str) -> bool:
-    p = urlsplit((url or "").strip())
-    return p.scheme == "https" and bool(p.hostname) and p.path.endswith(".ics")
+    """Only Google Calendar's own iCal feeds (https://calendar.google.com/calendar/ical/…/….ics)."""
+    try:
+        p = urlsplit((url or "").strip())
+        port = p.port
+    except ValueError:
+        return False
+    host = (p.hostname or "").lower().rstrip(".")
+    return (p.scheme == "https" and host == GOOGLE_HOST and port in (None, 443) and not p.username
+            and not p.password and p.path.startswith("/calendar/ical/") and p.path.endswith(".ics"))
 
 
 class GoogleCalendarConnector(Connector):
@@ -240,16 +256,26 @@ class GoogleCalendarConnector(Connector):
                            "(Google Calendar › Settings › Integrate calendar)")
         bad = [u for u in urls if not valid_url(u)]
         if bad:
-            return False, "That doesn't look like a Google Calendar iCal address (it should be https://….ics)"
+            return False, ("That doesn't look like a Google Calendar iCal address (it should start with "
+                           "https://calendar.google.com/calendar/ical/ and end in .ics)")
         return True, "ok"
 
     @staticmethod
     def _http(url: str) -> str:
-        r = httpx.get(url, timeout=30, follow_redirects=True, headers={"User-Agent": "Jarvis (local calendar sync)"})
+        # Error messages never include the address: it is a secret, and errors end up in the status / activity log.
+        if not valid_url(url):
+            raise RuntimeError("That isn't a Google Calendar iCal address")
+        try:
+            r = httpx.get(url, timeout=30, follow_redirects=False, headers={"User-Agent": "Jarvis (local calendar sync)"})
+        except httpx.TimeoutException:
+            raise RuntimeError("Google Calendar didn't answer in time") from None
+        except httpx.HTTPError as e:
+            raise RuntimeError(f"Couldn't reach Google Calendar ({type(e).__name__})") from None
         if r.status_code in (401, 403, 404):
             raise RuntimeError("Google refused the calendar address (it may have been reset — copy the secret "
                                "address again)")
-        r.raise_for_status()
+        if r.status_code != 200:
+            raise RuntimeError(f"Google Calendar answered with HTTP {r.status_code}")
         return r.text
 
     def fetch(self, cursor: str | None, since: float) -> Iterator[store.Item]:

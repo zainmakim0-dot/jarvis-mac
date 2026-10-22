@@ -104,3 +104,37 @@ def test_settings_api_rejects_non_ical_addresses():
     h = {"X-Jarvis": "1"}
     assert c.patch("/api/settings", json={"google_calendar": {"ics_urls": ["http://evil/x"]}}, headers=h).status_code == 400
     assert c.patch("/api/settings", json={"google_calendar": {"ics_urls": [URL]}}, headers=h).status_code == 200
+
+
+def test_only_google_calendar_hosts_and_no_secret_in_errors():
+    assert not gcal.valid_url("https://evil.example.com/calendar/ical/x/basic.ics")
+    assert not gcal.valid_url("https://calendar.google.com.evil.com/calendar/ical/x/basic.ics")
+    assert not gcal.valid_url("https://user:pw@calendar.google.com/calendar/ical/x/basic.ics")
+    assert not gcal.valid_url("https://calendar.google.com:8443/calendar/ical/x/basic.ics")
+    import httpx
+    orig = httpx.get
+
+    def boom(url, **kw):
+        raise httpx.ConnectError(f"failed to connect to {url}")
+    httpx.get = boom
+    try:
+        try:
+            gcal.GoogleCalendarConnector._http(URL)
+        except RuntimeError as e:
+            assert "private-abc123" not in str(e) and "calendar/ical" not in str(e)
+        else:
+            raise AssertionError("expected an error")
+    finally:
+        httpx.get = orig
+
+
+def test_hostile_rrule_is_capped():
+    import time
+    now = datetime.now()
+    text = "\r\n".join(["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:x@google.com",
+                         f"DTSTART:{_fmt(now - timedelta(days=1))}Z", "RRULE:FREQ=SECONDLY", "SUMMARY:spam",
+                         "END:VEVENT", "END:VCALENDAR", ""])
+    t0 = time.monotonic()
+    evs, _ = gcal.components(gcal.unfold(text))
+    out = gcal.expand(evs, (now - timedelta(days=30)).astimezone(), (now + timedelta(days=120)).astimezone())
+    assert len(out) <= gcal.MAX_INSTANCES and time.monotonic() - t0 < 5
