@@ -1141,7 +1141,7 @@ def rules_for(it: dict, ctx: Ctx | None = None) -> tuple[list[Found], set[str]]:
                 conf = {"bare": 0.5, "agree": 0.45}.get(rule, 0.55 if t.get("due") else 0.4)
                 found.append(_found("task", t, conf, fallback_ts=None))
             return found, pending
-        mine = "\n".join(ln[3:].strip() for ln in (it.get("body") or "").splitlines() if ln.startswith("Me:"))
+        mine = "\n".join(ln[3:].strip() for ln in (it.get("body") or "").split("\n") if ln.startswith("Me:"))
         for t in commitments(mine, ref, it.get("title"), require_date=True):
             found.append(_found("task", t, 0.6, fallback_ts=None))
         return found, pending

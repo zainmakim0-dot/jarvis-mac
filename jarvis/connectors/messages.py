@@ -354,7 +354,9 @@ class MessagesConnector(Connector):
                         text = "[attachment]"
                     else:
                         continue
-                text = " ".join(text.split("\n"))
+                # one message = one line, whatever separators it contains (\u2028, \v, \x85…), so nobody
+                # can fake a "Me: …" line inside their own message
+                text = " ".join(text.splitlines())
                 if r["from_me"]:
                     who = "Me"
                     mine += 1

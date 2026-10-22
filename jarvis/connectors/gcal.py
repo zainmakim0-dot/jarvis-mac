@@ -194,6 +194,10 @@ def expand(events: list[list[tuple[str, dict, str]]], start: datetime, end: date
             break
         length = ev["end"] - ev["start"]
         if ev["rrule"]:
+            info["recurring"] = info.get("recurring", 0) + 1
+            if info["recurring"] > MAX_RECURRING:
+                cut.add(uid)
+                continue
             if re.search(r"FREQ=(SECONDLY|MINUTELY)", ev["rrule"], re.I) or impossible_rule(ev["rrule"]):
                 continue                      # never produced by Google Calendar / can never match: dropped
             try:
@@ -247,11 +251,16 @@ def expand(events: list[list[tuple[str, dict, str]]], start: datetime, end: date
 _MONTH_DAYS = {1: 31, 2: 29, 3: 31, 4: 30, 5: 31, 6: 30, 7: 31, 8: 31, 9: 30, 10: 31, 11: 30, 12: 31}
 
 
+# The RRULE parts Google Calendar writes; anything else (BYYEARDAY, BYWEEKNO, BYHOUR...) is refused.
+ALLOWED_RULE_PARTS = {"FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "BYMONTHDAY", "BYMONTH", "BYSETPOS", "WKST"}
+MAX_RECURRING = 2000          # recurring events per feed
+
+
 def impossible_rule(rule: str) -> bool:
-    """Rules dateutil would scan to the year 9999 for (it only checks UNTIL when something matches):
-    BYYEARDAY / BYWEEKNO (Google Calendar never writes them) and BYMONTHDAY values no BYMONTH month has."""
+    """Rules we won't expand: parts Google Calendar never writes, and BYMONTHDAY values no BYMONTH month has
+    (dateutil only checks UNTIL when something matches, so such rules would scan to the year 9999)."""
     parts = dict(p.split("=", 1) for p in rule.upper().split(";") if "=" in p)
-    if "BYYEARDAY" in parts or "BYWEEKNO" in parts:
+    if set(parts) - ALLOWED_RULE_PARTS:
         return True
     if "BYMONTHDAY" in parts:
         try:

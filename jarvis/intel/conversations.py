@@ -39,7 +39,7 @@ class Line:
 
 def parse(body: str | None) -> list[Line]:
     out: list[Line] = []
-    for i, ln in enumerate((body or "").splitlines()):
+    for i, ln in enumerate((body or "").split("\n")):   # "\n" only: the connector's line boundary
         if ": " in ln:
             who, text = ln.split(": ", 1)
         elif ln.endswith(":"):

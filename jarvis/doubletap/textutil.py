@@ -215,7 +215,7 @@ _LINE = re.compile(r"^(?:\[?\d{1,2}:\d{2}(?:\s?[AaPp][Mm])?\]?\s+)?(?P<who>[^:\n
 def parse_lines(body: str) -> list[tuple[str, str]]:
     """'Name: text' lines → [(who, text)]; lines without a speaker continue the previous one."""
     out: list[tuple[str, str]] = []
-    for raw in (body or "").splitlines():
+    for raw in (body or "").split("\n"):   # "\n" only: the connector's line boundary (no \u2028 tricks)
         if not raw.strip():
             continue
         m = _LINE.match(raw.strip())

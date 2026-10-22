@@ -196,3 +196,10 @@ def test_event_cut_short_keeps_only_its_own_entries(monkeypatch):
         store.upsert_item(it)
     assert store.one("SELECT COUNT(*) n FROM items WHERE title LIKE 'Gym%'")["n"] == gyms   # kept
     assert not store.rows("SELECT 1 FROM items WHERE title LIKE 'Dentist%'")               # still deleted
+
+
+def test_rule_part_allowlist():
+    assert gcal.impossible_rule("FREQ=DAILY;BYHOUR=9,10,11")
+    assert gcal.impossible_rule("FREQ=YEARLY;BYWEEKNO=20")
+    assert not gcal.impossible_rule("FREQ=MONTHLY;BYDAY=-1FR;INTERVAL=1;WKST=SU")
+    assert not gcal.impossible_rule("FREQ=WEEKLY;UNTIL=20271231T000000Z;BYDAY=TU,TH")
