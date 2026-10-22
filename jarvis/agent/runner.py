@@ -826,7 +826,9 @@ def _card_covered(steps: list[dict], host: str | None) -> bool:
     """One approval covers the card fields of that page (host) for the rest of the task."""
     for s in steps:
         a = s.get("action") if isinstance(s.get("action"), dict) else {}
-        if a.get("approved") and a.get("card") and (a.get("card_host") or "") == (host or ""):
+        if not host:
+            return False            # an unknown page is never covered by an earlier approval
+        if a.get("approved") and a.get("card") and (a.get("card_host") or "") == host:
             return True
     return False
 
@@ -838,7 +840,7 @@ def _page_host(c: _Ctx) -> str:
             h = c.ex.page_host() or ""
     except Exception:  # noqa: BLE001
         h = ""
-    return h or str(c.params.get("host") or "")
+    return h                        # the live page only: no fallback for card binding
 
 
 def _fill_typing(c: _Ctx, thought: str, action: dict, target: dict | None, steps: list[dict]):
@@ -866,14 +868,18 @@ def _fill_typing(c: _Ctx, thought: str, action: dict, target: dict | None, steps
     if the is None:
         problem = "No payment card is saved in Jarvis (Settings › Autofill), so leave the card fields empty."
     else:
-        allowed = {None} | CARD_KINDS
+        allowed = set(CARD_KINDS)    # positively classified card fields only (never an unknown field)
         if "card_zip" in keys:
             allowed |= {"zip"}
         if "card_name" in keys:
             allowed |= {"name", "first_name", "last_name"}
         if kind not in allowed:
-            problem = (f"{short_label(target)} is the {LABELS.get(kind, kind)} field, not a card field. Type card "
-                       "placeholders only into the card fields.")
+            problem = (f"{short_label(target)} is {'not a recognised field' if kind is None else 'the ' + LABELS.get(kind, kind) + ' field'}, "
+                       "not a card field. Type card placeholders only into the card fields.")
+        elif not (target or {}).get("web"):
+            problem = "That field isn't part of the web page (card details never go into the browser's own controls)."
+        elif not _page_host(c):
+            problem = "Jarvis can't tell which website this is, so it won't enter the card here."
     if problem:
         c.errors += 1
         store.add_task_step(c.tid, thought, action, f"Error: {problem}", None)

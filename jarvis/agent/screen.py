@@ -1018,14 +1018,16 @@ class ScreenExecutor(DesktopExecutor):
 
     def _walk_window(self, root, win_frame):
         found, texts = [], []
-        stack = [(root, 0)]
+        stack = [(root, 0, False)]
         seen = 0
         deadline = time.monotonic() + WALK_BUDGET_S
         screens = self._screens or display_bounds()
         while stack and seen < MAX_NODES and time.monotonic() < deadline:
-            el, depth = stack.pop()
+            el, depth, in_web = stack.pop()
             seen += 1
             role = _s(_attr(el, "AXRole"), 60)
+            if role == "AXWebArea":
+                in_web = True
             if role == "AXWebArea" and self._page_url is None:
                 self._page_url = _attr(el, "AXURL")
             if role in ("AXStaticText", "AXHeading"):
@@ -1034,13 +1036,15 @@ class ScreenExecutor(DesktopExecutor):
                     texts.append(self._mask(t))
             elif role in _INTERACTIVE and len(found) < MAX_ELEMENTS:
                 d = self._describe_screen(el, role)
+                if in_web:
+                    d["web"] = True       # part of the page, not the browser's own controls
                 c = d.get("center")
                 if c and _on_some_screen(c[0], c[1], screens) and (win_frame is None or _inside(c, win_frame)):
                     found.append((el, d))
             if depth < 40 and role != "AXMenuBar":
                 kids = _attr(el, "AXChildren") or []
                 for k in reversed(list(kids)[:300]):
-                    stack.append((k, depth + 1))
+                    stack.append((k, depth + 1, in_web))
         return found, texts
 
     def _describe_screen(self, el, role: str) -> dict:
@@ -1289,6 +1293,14 @@ class ScreenExecutor(DesktopExecutor):
         if _card.placeholders_in(text):
             if not approved:
                 raise ActionError("Card details need the user's OK first; Jarvis asks before typing them.")
+            from ..fill.fields import CARD_KINDS
+            allowed = set(CARD_KINDS) | {"zip", "name", "first_name", "last_name"}
+            if el is None or not el.get("web") or element_kind(el) not in allowed:
+                raise ActionError("Card details only go into the page's own card fields.")
+            live = self.page_host()
+            if not live or live != (action.get("card_host") or ""):
+                raise ActionError("The page changed since you approved entering the card, so nothing was typed. "
+                                  "Jarvis will ask again.")
             saved = _card.load_card()
             if saved is None:
                 raise ActionError("No payment card is saved in Jarvis (Settings › Autofill).")

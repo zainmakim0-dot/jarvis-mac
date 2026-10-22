@@ -72,7 +72,7 @@ class FakeMonitor:
 def checkout_fields():
     def f(ref, name, **kw):
         return {"ref": ref, "role": "textbox", "ax_role": "AXTextField", "name": name, "value": "",
-                "center": [300, 100 + 40 * ref], **kw}
+                "center": [300, 100 + 40 * ref], "web": True, **kw}
     return {1: f(1, "Email"), 2: f(2, "First name"), 3: f(3, "Card number"), 4: f(4, "Expiration date"),
             5: f(5, "Name on card"), 6: f(6, "Security code"), 7: f(7, "Password", secure=True,
                                                                      subrole="AXSecureTextField"),
@@ -338,9 +338,42 @@ def test_executor_refuses_card_text_without_approval():
     with pytest.raises(ActionError, match="password"):
         ex.act({"type": "type", "ref": 8, "text": "x"}, ex._elements[8], approved=True)
     assert ex.input.typed == []
-    note = ex.act({"type": "type", "ref": 3, "text": "{{card_number}}"}, ex._elements[3], approved=True)
+    note = ex.act({"type": "type", "ref": 3, "text": "{{card_number}}", "card_host": "shop.example.com"},
+                  ex._elements[3], approved=True)
     assert note == "Typed card number (•••• 1111) into [3] “Card number”." and NUMBER not in note
     text, els = ex.observe()
     assert NUMBER not in text and els[3]["value"] == "•••• 1111"
     assert ex.screenshot(config.artifacts_dir() / "x.jpg") is None
     assert ex.page_host() == "shop.example.com"
+
+
+
+def test_card_never_goes_into_browser_controls_unknown_sites_or_changed_pages():
+    from jarvis.agent.executor import ActionError
+    ex = PageScreen()
+    ex.observe()
+    card.save_card(NUMBER, "Zain Makim", "08/29")
+    omnibox = {"ref": 20, "role": "textbox", "ax_role": "AXTextField", "name": "Card number", "value": "",
+               "center": [300, 40]}                       # looks like a card field but is outside the page
+    with pytest.raises(ActionError, match="page's own card fields"):
+        ex.act({"type": "type", "ref": 20, "text": "{{card_number}}", "card_host": "shop.example.com"}, omnibox,
+               approved=True)
+    unknown = dict(ex._elements[1], name="Search")          # an unrecognised field in the page
+    with pytest.raises(ActionError, match="page's own card fields"):
+        ex.act({"type": "type", "ref": 1, "text": "{{card_number}}", "card_host": "shop.example.com"}, unknown,
+               approved=True)
+    with pytest.raises(ActionError, match="page changed"):
+        ex.act({"type": "type", "ref": 3, "text": "{{card_number}}", "card_host": "other.example.com"},
+               ex._elements[3], approved=True)
+    ex.host = None
+    ex.observe()
+    with pytest.raises(ActionError, match="page changed"):
+        ex.act({"type": "type", "ref": 3, "text": "{{card_number}}", "card_host": ""}, ex._elements[3], approved=True)
+    assert ex.input.typed == []
+
+
+def test_unknown_page_is_never_covered_by_an_earlier_approval():
+    from jarvis.agent.runner import _card_covered
+    steps = [{"action": {"approved": True, "card": True, "card_host": ""}}]
+    assert not _card_covered(steps, "")
+    assert not _card_covered(steps, None)
