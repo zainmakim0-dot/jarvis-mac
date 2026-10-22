@@ -85,10 +85,31 @@ def is_cloud(role: str) -> bool:
 
 def chat(messages: list[dict], role: str = "fast", system: str | None = None, json: bool = False,
          temperature: float = 0.2, timeout: float = 300) -> str:
-    """messages: [{"role": "user"|"assistant", "content": str}]. Returns the reply text."""
+    """messages: [{"role": "user"|"assistant", "content": str}]. Returns the reply text.
+    If the role points at a gateway (OmniRoute) that can't answer right now — not running, no provider
+    connected, quota gone — the on-device default model for the role answers instead."""
     if "chat" in _overrides:
         return _overrides["chat"](messages, role=role, system=system, json=json)
-    provider, name = _split(model_id(role))
+    mid = model_id(role)
+    provider, _ = _split(mid)
+    if provider in KEY_OPTIONAL:
+        try:
+            return _chat(mid, messages, system, json, temperature, min(timeout, 45))
+        except ModelUnavailable as e:
+            local = config.DEFAULTS["models"].get(role, "")
+            if not local.startswith("ollama:"):
+                raise
+            global last_fallback
+            last_fallback = {"role": role, "from": mid, "to": local, "reason": str(e)[:200]}
+            return _chat(local, messages, system, json, temperature, timeout)
+    return _chat(mid, messages, system, json, temperature, timeout)
+
+
+last_fallback: dict | None = None
+
+
+def _chat(mid: str, messages: list[dict], system: str | None, json: bool, temperature: float, timeout: float) -> str:
+    provider, name = _split(mid)
     _check_cloud(provider)
     msgs = ([{"role": "system", "content": system}] if system else []) + list(messages)
     try:

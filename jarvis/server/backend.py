@@ -268,7 +268,13 @@ def _keep_warm(state) -> None:
             role = config.load_settings().get("doubletap", {}).get("model_role", "smart")
             provider, name = models._split(models.model_id(role))
             if provider != "ollama":
-                return
+                ok, _ = models.available(role)
+                if ok:
+                    return                  # the gateway answers; don't hold the local model in memory
+                # the gateway can't answer: warm the on-device model Double Tap will fall back to
+                provider, name = models._split(config.DEFAULTS["models"][role])
+                if provider != "ollama":
+                    return
             # same options as models.chat (or Ollama reloads the model), and the same stable system prompt as
             # every draft, so the first double tap only has to read the conversation
             from ..doubletap import draft as _draft, voice as _voice

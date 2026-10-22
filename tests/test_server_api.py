@@ -494,3 +494,31 @@ def test_omniroute_key_saved_owner_only(client):
     env = config.home() / ".env"
     assert "OMNIROUTE_API_KEY=sk-omni_abcdef123456" in env.read_text()
     assert oct(os.stat(env).st_mode & 0o777) == "0o600"
+
+
+def test_omniroute_failure_falls_back_to_local(monkeypatch):
+    import httpx
+    from jarvis import config, models
+    config.save_settings({"allow_cloud": True, "models": {"smart": "omniroute:auto"}})
+    calls = []
+
+    class R:
+        def __init__(self, code, body):
+            self.status_code, self._b, self.text = code, body, str(body)
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise httpx.HTTPStatusError("x", request=httpx.Request("POST", "http://x"), response=self)
+
+        def json(self):
+            return self._b
+
+    def post(url, json=None, timeout=None, headers=None):
+        calls.append(url)
+        if "20128" in url:
+            return R(502, {"error": {"message": "no provider"}})
+        return R(200, {"message": {"content": "from the Mac"}})
+    monkeypatch.setattr(httpx, "post", post)
+    assert models.chat([{"role": "user", "content": "hi"}], role="smart") == "from the Mac"
+    assert "20128" in calls[0] and "/api/chat" in calls[1]
+    assert models.last_fallback["to"].startswith("ollama:")
