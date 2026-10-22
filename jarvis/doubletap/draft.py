@@ -270,18 +270,28 @@ RULES = """Rules:
 - Don't quote or repeat the message you're replying to."""
 
 
+def system_prompt(profile: dict, ident: dict | None = None) -> str:
+    """The part of every draft prompt that doesn't change between conversations (who, today, style guide,
+    rules). Kept byte-identical so Ollama can reuse it from cache — the engine pre-reads it while you're at
+    the Mac, so a double tap only has to read the conversation."""
+    ident = ident or profile.get("user") or voice.me()
+    name = ident.get("name") or ident.get("first") or "the user"
+    first = ident.get("first") or name
+    today = datetime.fromtimestamp(config.now()).strftime("%A %d %B %Y")
+    return "\n\n".join([f"You ghost-write replies for {name}. Today is {today}.",
+                         "STYLE GUIDE\n" + (voice.full_guide(profile) or "Write plainly and briefly."),
+                         RULES.format(name=first)])
+
+
 def build_prompt(ctx: Context, profile: dict, exs: list, facts: list[dict], instructions: str | None,
                  c: dict) -> tuple[str, str]:
-    """(system, user) messages for the model."""
+    """(system, user) messages for the model. The system part is the stable, cacheable prefix; everything
+    that depends on this conversation goes in the user message."""
     ident = c["user"]
     name = ident.get("name") or ident.get("first") or "the user"
-    today = datetime.fromtimestamp(config.now()).strftime("%A %d %B %Y")
     first = ident.get("first") or name
-    # stable prefix first (guide + rules) so Ollama's prompt cache can reuse it across drafts and redos
-    sys_parts = [f"You ghost-write replies for {name}. Today is {today}.",
-                 "STYLE GUIDE\n" + (voice.full_guide(profile) or "Write plainly and briefly."),
-                 RULES.format(name=first),
-                 "HARD CONSTRAINTS (measured from their real messages for this kind of recipient)\n" +
+    system = system_prompt(profile, ident)
+    sys_parts = ["HARD CONSTRAINTS (measured from their real messages for this kind of recipient)\n" +
                  _constraint_text(c, ctx)]
     p_max, t_max = (450, 700) if c["channel"] == "email" else (200, 240)
     same = [e for e in exs if getattr(e, "same_recipient", False)]
@@ -300,9 +310,7 @@ def build_prompt(ctx: Context, profile: dict, exs: list, facts: list[dict], inst
     if other:
         sys_parts.append("STYLE EXAMPLES (other conversations: match the voice, never use their facts)\n\n" +
                          "\n\n".join(block(i, e) for i, e in enumerate(other, len(same) + 1)))
-    system = "\n\n".join(sys_parts)
-
-    u = []
+    u = list(sys_parts)
     channel = {"email": "an email", "message": "a text message", "chat": "a chat message"}.get(ctx.kind, "a message")
     who = ctx.recipient or "the other person"
     u.append(f"Write {name}'s reply ({channel}) to {who}." + (f" Subject: {ctx.subject}" if ctx.subject else ""))
@@ -311,7 +319,8 @@ def build_prompt(ctx: Context, profile: dict, exs: list, facts: list[dict], inst
                  "\n".join(f"- {f['text']}" for f in facts))
     thread = ctx.thread_text.strip()
     if thread:
-        u.append("CONVERSATION (most recent last)\n<<<\n" + thread[-6000:] + "\n>>>")
+        keep = 6000 if c["channel"] == "email" else 1200       # texts: the last few exchanges are what matter
+        u.append("CONVERSATION (most recent last)\n<<<\n" + thread[-keep:] + "\n>>>")
     else:
         u.append("(The conversation isn't visible; write a short, sensible reply with [placeholders] for specifics.)")
     typed = (ctx.already_typed or "").strip()
@@ -532,7 +541,7 @@ def draft_reply(context, instructions: str | None = None, stream=None, role: str
     c = constraints(ctx, profile)
     exs = []
     try:
-        exs = voice.examples(ctx, k=6 if c["channel"] == "email" else 5)
+        exs = voice.examples(ctx, k=6 if c["channel"] == "email" else 3)
     except Exception:
         exs = []
     facts = kb_facts(ctx, k=6 if c["channel"] == "email" else 3)

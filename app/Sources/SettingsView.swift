@@ -776,6 +776,38 @@ enum Luhn {
 
 // MARK: - Models + privacy
 
+/// One switch: Double Tap, Ask and Take Over go through OmniRoute (a gateway on this Mac that forwards to the
+/// cloud providers connected in its dashboard) — much faster than the on-device model. Overnight reading stays local.
+struct OmniRouteGroup: View {
+    @Environment(AppModel.self) private var model
+    @State private var busy = false
+
+    var body: some View {
+        let s = model.omniroute
+        SettingsGroup(title: "Speed") {
+            SettingRow(icon: .init(symbol: "bolt.fill", color: Color(nsColor: .systemOrange)), title: "Use OmniRoute",
+                       subtitle: subtitle(s), subtitleColor: (s?.enabled == true && s?.running == false) ? Theme.warning : nil) {
+                if busy { ProgressView().controlSize(.mini) }
+                Switch(isOn: Binding(get: { s?.enabled ?? false }, set: { v in
+                    busy = true
+                    Task { await model.setOmniRoute(v); busy = false }
+                }))
+            }
+            Text("Double Tap, Ask and Take Over use OmniRoute instead of the model on this Mac. The text of those requests (the conversation you’re replying to, your question) goes to the providers you connected in OmniRoute. Overnight reading of your mail and messages, and search, stay on this Mac.")
+                .font(.caption11).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12).padding(.bottom, 10)
+        }
+        .task { await model.refreshOmniRoute() }
+    }
+
+    private func subtitle(_ s: OmniRouteStatus?) -> String {
+        guard let s, s.enabled == true else { return "Off · replies are written on this Mac" }
+        if s.running == false { return s.detail ?? "OmniRoute isn't running" }
+        return "On · \(s.model ?? "auto") via \(s.url ?? "127.0.0.1:20128")"
+    }
+}
+
 struct ModelsSection: View {
     @Environment(AppModel.self) private var model
 
@@ -783,6 +815,7 @@ struct ModelsSection: View {
         let models = model.fullStatus?.models ?? [:]
         let cloud = model.settings?.settings.allow_cloud ?? model.status?.allow_cloud ?? false
         VStack(alignment: .leading, spacing: 8) {
+            OmniRouteGroup()
             SettingsGroup(title: "Models") {
                 ForEach(Array(Format.roleInfo.enumerated()), id: \.element.0) { i, info in
                     if i > 0 { RowDivider(inset: 12) }
@@ -801,7 +834,7 @@ struct ModelsSection: View {
                     }))
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("When a role uses a cloud provider (gemini:, openrouter:, anthropic:), the text of that request is sent to the provider: your question or the thread, plus the snippets from your knowledge base it needs. Your knowledge base itself never leaves this Mac, and roles left on ollama: stay local.")
+                    Text("When a role uses a cloud provider (gemini:, openrouter:, anthropic:, omniroute:), the text of that request is sent to the provider: your question or the thread, plus the snippets from your knowledge base it needs. Your knowledge base itself never leaves this Mac, and roles left on ollama: stay local.")
                         .font(.caption11).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     let keys = (model.settings?.cloud_keys ?? [:]).filter(\.value).map(\.key).sorted()

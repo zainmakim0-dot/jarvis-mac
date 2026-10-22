@@ -849,6 +849,23 @@ final class AppModel {
     }
 
     var gmail: GmailStatus?
+    var omniroute: OmniRouteStatus?
+
+    func refreshOmniRoute() async {
+        omniroute = try? await api.get("/api/omniroute")
+    }
+
+    func setOmniRoute(_ on: Bool) async {
+        do {
+            omniroute = try await api.post("/api/omniroute", ["enabled": on], as: OmniRouteStatus.self)
+            settings = try? await api.get("/api/settings")
+            await refreshStatus(full: true)
+            flash(on ? "Double Tap, Ask and Take Over now use OmniRoute" : "Back to on-device models",
+                  symbol: on ? "bolt.fill" : "lock.fill")
+        } catch {
+            errors["models"] = (error as? APIError)?.message ?? error.localizedDescription
+        }
+    }
 
     func refreshGmail() async {
         gmail = try? await api.get("/api/gmail")

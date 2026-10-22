@@ -276,6 +276,14 @@ struct ProfileResponse: Codable, Sendable {
     var facts: [ProfileFact]
 }
 
+struct OmniRouteStatus: Codable, Hashable, Sendable {
+    var enabled: Bool?
+    var model: String?
+    var running: Bool?
+    var detail: String?
+    var url: String?
+}
+
 struct GmailStatus: Codable, Hashable, Sendable {
     var connected: Bool?
     var address: String?

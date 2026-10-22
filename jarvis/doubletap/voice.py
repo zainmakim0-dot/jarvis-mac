@@ -289,6 +289,11 @@ def body_only(text: str, first: str | None, full: str | None) -> str:
     return body.strip()
 
 
+SLANG = {"u", "ur", "ya", "yea", "yeah", "ima", "imma", "gonna", "wanna", "lmk", "wyd", "wya", "hbu", "lol", "lmao",
+         "haha", "ok", "okay", "k", "kk", "bro", "bruh", "dude", "tho", "rn", "idk", "ngl", "tbh", "omw", "pls",
+         "plz", "thx", "ty", "np", "nvm", "btw", "gotta", "lemme", "yo", "aight", "bet", "fr", "nah", "yup", "yep"}
+
+
 def _phrases(texts: list[str], base: Counter, base_docs: int, top: int = 12) -> list[dict]:
     proper = _proper_nouns(texts)
     mine: Counter = Counter()
@@ -310,6 +315,8 @@ def _phrases(texts: list[str], base: Counter, base_docs: int, top: int = 12) -> 
             continue
         if not any(t in STOP for t in toks) and u < 4:
             continue   # content words ("rollout plan") are topics, not voice
+        if sum(t in STOP or t in SLANG for t in toks) * 3 < len(toks):
+            continue   # mostly topic words ("tiny bit of snow"): would leak into unrelated replies
         ratio = (u / n_texts) / ((base.get(g, 0) + 0.1) / (base_docs + 1))
         if ratio < 3:
             continue
@@ -475,6 +482,29 @@ def _sample(recs: list[dict], k: int) -> list[dict]:
     return [recs[int(i * step)] for i in range(k)]
 
 
+_QUOTE = re.compile(r"[\"“”]([^\"“”]{1,80})[\"“”]")
+
+
+def _style_quote(q: str) -> bool:
+    """Short slang / filler / opener (≤3 words of glue words) — the only quotes a reusable guide may carry."""
+    toks = [t.strip(".,!?'’").lower() for t in q.split()]
+    toks = [t for t in toks if t]
+    return 0 < len(toks) <= 3 and all(t in STOP or t in SLANG or len(t) <= 3 for t in toks) \
+        and not any(ch.isdigit() for ch in q) and "http" not in q
+
+
+def clean_guide(text: str) -> str:
+    """Drop guide bullets that quote topics (games, places, plans, links...): the guide goes into every draft,
+    so a topic in it ends up in unrelated replies."""
+    keep = []
+    for line in (text or "").splitlines():
+        quotes = _QUOTE.findall(line)
+        if "http" in line or any(not _style_quote(q) for q in quotes):
+            continue
+        keep.append(line)
+    return "\n".join(keep).strip()
+
+
 def llm_guide(recs: list[dict], stats: dict, ident: dict, role: str = "smart") -> str:
     name = ident.get("name") or "the user"
     emails = _sample([r for r in recs if r["channel"] == "email" and word_count(r["text"]) >= 4], 16)
@@ -494,15 +524,16 @@ def llm_guide(recs: list[dict], stats: dict, ident: dict, role: str = "smart") -
               "- tone and energy, separately for emails to colleagues, emails to outside people, and texts;\n"
               "- sentence shape and structure (how they open the body, how direct they are, how they handle "
               "several points, when they use lists);\n"
-              "- how they say yes, how they say no or push back, and how they propose next steps "
-              "(quote short real examples from the samples);\n"
-              "- distinctive words or expressions (quote them exactly as written);\n"
+              "- how they say yes, how they say no or push back, and how they propose next steps;\n"
+              "- their slang, fillers and abbreviations (like 'ya', 'ima', 'wyd', 'lmk') — quote them exactly;\n"
               "- what they never do.\n"
-              "Rules: 6 to 9 bullet points, under 170 words, plain text, no headings. Only quote words that "
-              "actually appear in the samples; if they never decline in the samples, say so instead of inventing "
-              "a phrase. Describe style only: no names of other people, places, dates, numbers or projects.")
+              "Rules: 6 to 9 bullet points, under 150 words, plain text, no headings. Quotes must be at most 3 "
+              "words and only slang / fillers / abbreviations / sentence openers that appear in the samples. "
+              "NEVER quote or mention topics, activities, games, food, places, people, links, dates or numbers "
+              "(the guide is reused for every conversation, so any topic in it leaks into unrelated replies). "
+              "If they never decline in the samples, say so instead of inventing a phrase.")
     out = models.chat([{"role": "user", "content": prompt}], role=role, system=system, temperature=0.3)
-    out = out.strip().strip("`").strip()
+    out = clean_guide(out.strip().strip("`").strip())
     return (f"Tone and habits:\n{out}\n\nMeasured habits:\n" + stats_guide(stats, ident).split("\n", 1)[-1]) if out else ""
 
 

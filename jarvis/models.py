@@ -30,7 +30,11 @@ if not OLLAMA_URL.startswith("http"):
 CLOUD = {
     "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY"),
     "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
+    # OmniRoute: a gateway on this Mac (github.com/diegosouzapw/OmniRoute) that forwards to the cloud providers
+    # connected in its dashboard. Local address, but the text leaves the Mac, so it counts as cloud.
+    "omniroute": (os.environ.get("OMNIROUTE_URL", "http://127.0.0.1:20128/v1").rstrip("/"), "OMNIROUTE_API_KEY"),
 }
+KEY_OPTIONAL = {"omniroute"}
 HASH_DIM = 384
 CHAT_NUM_CTX = 16384     # one context size everywhere, so a loaded model is reused rather than reloaded
 
@@ -102,13 +106,13 @@ def chat(messages: list[dict], role: str = "fast", system: str | None = None, js
             config.load_env()
             base, key_name = CLOUD[provider]
             key = os.environ.get(key_name)
-            if not key:
+            if not key and provider not in KEY_OPTIONAL:
                 raise ModelUnavailable(f"{key_name} not set")
             body = {"model": name, "messages": msgs, "temperature": temperature}
-            if json:
+            if json and provider not in KEY_OPTIONAL:      # not every upstream behind a gateway supports it
                 body["response_format"] = {"type": "json_object"}
             r = httpx.post(f"{base}/chat/completions", json=body, timeout=timeout,
-                           headers={"Authorization": f"Bearer {key}"})
+                           headers={"Authorization": f"Bearer {key}"} if key else {})
             r.raise_for_status()
             return r.json()["choices"][0]["message"]["content"] or ""
         if provider == "anthropic":
@@ -228,6 +232,16 @@ def available(role: str) -> tuple[bool, str]:
         if not config.load_settings().get("allow_cloud"):
             return False, f"{provider} is cloud; enable allow_cloud to use it"
         config.load_env()
+        if provider in KEY_OPTIONAL:
+            base, key_name = CLOUD[provider]
+            k = os.environ.get(key_name)
+            try:
+                r = httpx.get(f"{base}/models", timeout=3, headers={"Authorization": f"Bearer {k}"} if k else {})
+            except httpx.HTTPError:
+                return False, "OmniRoute isn't running (start it with `omniroute`, it listens on 127.0.0.1:20128)"
+            if r.status_code in (401, 403):
+                return False, "OmniRoute wants an API key (set OMNIROUTE_API_KEY in Jarvis's .env)"
+            return (r.status_code == 200, f"{provider}:{name}" if r.status_code == 200 else f"OmniRoute error {r.status_code}")
         key = CLOUD.get(provider, (None, "ANTHROPIC_API_KEY"))[1]
         return (bool(os.environ.get(key)), f"{provider}:{name}" if os.environ.get(key) else f"{key} not set")
     try:

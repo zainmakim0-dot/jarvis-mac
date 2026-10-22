@@ -440,3 +440,44 @@ def test_artifacts_served_and_contained(client):
         r = client.get(f"/api/artifacts/{bad}")
         assert r.status_code in (403, 404), bad
         assert "nope" not in r.text
+
+
+def test_omniroute_switch(client, monkeypatch):
+    from jarvis import config, models
+    monkeypatch.setattr(models, "available", lambda role: (False, "OmniRoute isn't running"))
+    h = {"X-Jarvis": "1"}
+    r = client.post("/api/omniroute", json={"enabled": True}, headers=h).json()
+    s = config.load_settings()
+    assert r["enabled"] and s["allow_cloud"] is True
+    assert s["models"]["smart"] == s["models"]["agent"] == "omniroute:auto"
+    assert s["models"]["fast"].startswith("ollama:") and s["models"]["embed"].startswith("ollama:")   # overnight stays local
+    assert r["running"] is False and "running" in r["detail"]
+    r = client.post("/api/omniroute", json={"enabled": False}, headers=h).json()
+    s = config.load_settings()
+    assert not r["enabled"] and s["models"]["smart"] == config.DEFAULTS["models"]["smart"]
+    assert client.post("/api/omniroute", json={"enabled": True, "model": "x; rm -rf"}, headers=h).status_code == 400
+
+
+def test_omniroute_chat_without_key(monkeypatch):
+    import httpx
+    from jarvis import config, models
+    config.save_settings({"allow_cloud": True, "models": {"smart": "omniroute:auto"}})
+    seen = {}
+
+    class R:
+        status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"choices": [{"message": {"content": "yo"}}]}
+
+    def post(url, json=None, timeout=None, headers=None):
+        seen.update(url=url, body=json, headers=headers)
+        return R()
+    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.delenv("OMNIROUTE_API_KEY", raising=False)
+    assert models.chat([{"role": "user", "content": "hi"}], role="smart", json=True) == "yo"
+    assert seen["url"].endswith("/chat/completions") and "127.0.0.1:20128" in seen["url"]
+    assert "response_format" not in seen["body"] and not seen["headers"]

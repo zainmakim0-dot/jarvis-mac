@@ -33,7 +33,7 @@ from . import pause
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 CARD_STATUSES = {"new", "seen", "done", "dismissed"}
-MODEL_PROVIDERS = {"ollama", "gemini", "openrouter", "anthropic"}
+MODEL_PROVIDERS = {"ollama", "gemini", "openrouter", "anthropic", "omniroute"}
 CLOUD_KEYS = {"gemini": "GEMINI_API_KEY", "openrouter": "OPENROUTER_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
 FINAL_TASK_STATUSES = {"done", "failed", "cancelled", "rejected"}
 DOUBLETAP_KEYS = {"command", "option", "right_option", "left_option", "right_command", "left_command",
@@ -911,6 +911,43 @@ def create_app(port: int | None = None) -> FastAPI:
         if gone:
             store.log_activity("settings", "Removed the saved payment card")
         return {"card": None, "deleted": bool(gone)}
+
+    # ------------------------------------------------------------ OmniRoute (faster replies through a gateway)
+
+    OMNI_ROLES = ("smart", "agent")     # Double Tap, Ask, briefs, Take Over; overnight extraction + search stay local
+
+    def _omni_status() -> dict:
+        from .. import models
+        s = config.load_settings()
+        on = all(s["models"][r].startswith("omniroute:") for r in OMNI_ROLES) and s.get("allow_cloud")
+        try:
+            ok, detail = models.available("smart") if on else (None, None)
+        except Exception as e:  # noqa: BLE001
+            ok, detail = False, str(e)
+        return {"enabled": bool(on), "model": s["models"]["smart"].partition(":")[2] if on else None,
+                "running": ok, "detail": detail, "roles": list(OMNI_ROLES), "url": models.CLOUD["omniroute"][0]}
+
+    @app.get("/api/omniroute")
+    def omniroute_status():
+        return _omni_status()
+
+    @app.post("/api/omniroute")
+    async def omniroute_set(request: Request):
+        body = await _body(request)
+        enable = body.get("enabled")
+        model = str(body.get("model") or "auto").strip()
+        if not isinstance(enable, bool) or not re.fullmatch(r"[A-Za-z0-9._:/-]{1,100}", model):
+            raise HTTPException(400, "Send {enabled: true|false, model?: 'auto'}")
+        if enable:
+            patch = {"allow_cloud": True, "models": {r: f"omniroute:{model}" for r in OMNI_ROLES}}
+            msg = f"Double Tap, Ask and Take Over now use OmniRoute ({model})"
+        else:
+            patch = {"models": {r: config.DEFAULTS["models"][r] for r in OMNI_ROLES}}
+            msg = "Back to on-device models for Double Tap, Ask and Take Over"
+        config.save_settings(patch)
+        models_cache.get(_models_status, True)
+        store.log_activity("settings", msg)
+        return _omni_status()
 
     # ------------------------------------------------------------ Gmail (IMAP + app password)
 

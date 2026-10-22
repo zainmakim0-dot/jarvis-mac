@@ -24,12 +24,13 @@ def test_prompt_assembly(kb, fake_llm):
     call = fake_llm.calls[-1]
     sysmsg, user = call["system"], call["messages"][0]["content"]
     assert call["role"] == "smart"
-    assert "STYLE GUIDE" in sysmsg and "HARD CONSTRAINTS" in sysmsg
-    assert "Open with exactly: Hey Sam —" in sysmsg
-    assert "End with exactly this sign-off" in sysmsg and "Thanks,\nMaya" in sysmsg
+    assert "STYLE GUIDE" in sysmsg and "HARD CONSTRAINTS" in user        # stable prefix vs this conversation
+    assert "Sam" not in sysmsg.split("STYLE GUIDE")[0]                       # nothing conversation-specific up front
+    assert "Open with exactly: Hey Sam —" in user
+    assert "End with exactly this sign-off" in user and "Thanks,\nMaya" in user
     assert "placeholder in square brackets" in sysmsg and "Never invent" in sysmsg
     assert "same language" in sysmsg
-    assert "They wrote:" in sysmsg and "HISTORY WITH THIS PERSON" in sysmsg and "STYLE EXAMPLES" in sysmsg
+    assert "They wrote:" in user and "HISTORY WITH THIS PERSON" in user and "STYLE EXAMPLES" in user
     assert "Thursday sync" in user and "Calendar:" in user               # KB fact: upcoming event with Sam
     assert "move Thursday's sync" in user
     assert res["text"] == "Hey Sam —\n\nFriday works.\n\nThanks,\nMaya"
@@ -76,8 +77,9 @@ def test_message_style_lowercase_no_signoff(kb, fake_llm):
     ctx = Context(app="Messages", bundle_id="com.apple.MobileSMS", kind="message", recipient="Jordan",
                   thread_text="Jordan: dinner thursday?")
     res = draft.draft_reply(ctx)
-    sysmsg = fake_llm.calls[-1]["system"]
-    assert "lowercase" in sysmsg and "No sign-off" in sysmsg
+    call = fake_llm.calls[-1]
+    whole = call["system"] + "\n" + call["messages"][0]["content"]
+    assert "lowercase" in whole and "No sign-off" in whole
     assert res["text"] == "sounds great, see you at 7!"
     assert res["kind"] == "message"
 
@@ -165,3 +167,13 @@ def test_other_apps_pick_a_channel(kb, fake_llm):
     assert draft.effective_kind(Context(kind="other", recipient="Sam Lee <sam@acme.com>")) == "email"
     assert draft.effective_kind(Context(kind="other", recipient="Jordan")) == "message"
     assert draft.effective_kind(Context(kind="chat")) == "chat"
+
+
+
+def test_system_prompt_is_identical_across_conversations(kb, fake_llm):
+    """The cacheable prefix must not depend on who you're replying to."""
+    fake_llm.reply = lambda m, role, system, json: "sounds good"
+    draft.draft_reply(Context(app="Messages", kind="message", recipient="Jordan", thread_text="Jordan: dinner?"))
+    draft.draft_reply(Context(app="Messages", kind="message", recipient="Sam", thread_text="Sam: beach sat?"))
+    a, b = fake_llm.calls[-2]["system"], fake_llm.calls[-1]["system"]
+    assert a == b and a == draft.system_prompt(draft.voice.voice_profile())

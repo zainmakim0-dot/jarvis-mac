@@ -269,10 +269,15 @@ def _keep_warm(state) -> None:
             provider, name = models._split(models.model_id(role))
             if provider != "ollama":
                 return
-            # same options as models.chat, or Ollama would reload the model for the first real draft
-            httpx.post(f"{models.OLLAMA_URL}/api/generate",
-                       json={"model": name, "prompt": "", "keep_alive": WARM_KEEP,
-                             "options": {"num_ctx": models.CHAT_NUM_CTX}}, timeout=120)
+            # same options as models.chat (or Ollama reloads the model), and the same stable system prompt as
+            # every draft, so the first double tap only has to read the conversation
+            from ..doubletap import draft as _draft, voice as _voice
+            system = _draft.system_prompt(_voice.voice_profile())
+            httpx.post(f"{models.OLLAMA_URL}/api/chat",
+                       json={"model": name, "stream": False, "keep_alive": WARM_KEEP,
+                             "messages": [{"role": "system", "content": system}, {"role": "user", "content": "ok"}],
+                             "options": {"num_ctx": models.CHAT_NUM_CTX, "num_predict": 1, "temperature": 0.2}},
+                       timeout=120)
             ep, en = models._split(models.model_id("embed"))
             if ep == "ollama":
                 httpx.post(f"{models.OLLAMA_URL}/api/embed", json={"model": en, "input": ["warm"],
