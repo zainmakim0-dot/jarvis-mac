@@ -122,6 +122,99 @@ class Contacts:
         return self.by_phone.get(d[-10:]) if len(d) >= 7 else None
 
 
+def _ab_paths(ab_dir: Path) -> list[str]:
+    paths = glob.glob(str(ab_dir / "AddressBook-v22.abcddb")) + \
+        glob.glob(str(ab_dir / "Sources" / "*" / "AddressBook-v22.abcddb")) + \
+        glob.glob(str(ab_dir / "**" / "*.abcddb"), recursive=True)
+    return list(dict.fromkeys(paths))
+
+
+def _apple_date(v) -> str | None:
+    """Core Data timestamp (seconds since 2001-01-01 UTC) → YYYY-MM-DD (birthdays are stored at noon GMT)."""
+    try:
+        from datetime import datetime, timedelta, timezone
+        d = datetime(2001, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=float(v))
+        return d.date().isoformat()
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def me_card(ab_dir: Path | str | None = None) -> dict | None:
+    """The macOS Contacts "My Card", read-only: {first_name, last_name, name, nickname, organization,
+    job_title, phones: [..], emails: [..], address: {street, city, state, zip, country}, birthday}.
+    The card is the record a container points at (container.ZME) or that says it is "me"
+    (ZCONTAINERWHERECONTACTISME). None if there is no card or the DBs can't be read."""
+    ab = Path(ab_dir) if ab_dir else ADDRESSBOOK_DIR
+    for p in _ab_paths(ab):
+        try:
+            conn, tmp = open_sqlite_ro(Path(p))
+        except Exception:  # noqa: BLE001
+            continue
+        try:
+            cols = table_columns(conn, "ZABCDRECORD")
+            pks: list[int] = []
+            if "ZCONTAINERWHERECONTACTISME" in cols:
+                pks += [r[0] for r in conn.execute(
+                    "SELECT Z_PK FROM ZABCDRECORD WHERE ZCONTAINERWHERECONTACTISME IS NOT NULL")]
+            if "ZME" in cols:
+                pks += [r[0] for r in conn.execute("SELECT ZME FROM ZABCDRECORD WHERE ZME IS NOT NULL")]
+            for pk in dict.fromkeys(pks):
+                card = _card(conn, cols, int(pk))
+                if card and (card.get("first_name") or card.get("last_name")):
+                    return card
+        except sqlite3.Error:
+            continue
+        finally:
+            conn.close()
+            cleanup(tmp)
+    return None
+
+
+def _card(conn, cols: set, pk: int) -> dict | None:
+    want = [c for c in ("ZFIRSTNAME", "ZLASTNAME", "ZMIDDLENAME", "ZNICKNAME", "ZORGANIZATION", "ZJOBTITLE",
+                        "ZBIRTHDAY") if c in cols]
+    if not want:
+        return None
+    r = conn.execute(f"SELECT {', '.join(want)} FROM ZABCDRECORD WHERE Z_PK=?", (pk,)).fetchone()
+    if r is None:
+        return None
+    g = {c: (r[c] if c in r.keys() else None) for c in want}
+
+    def clean(v):
+        return str(v).strip() if v not in (None, "") and str(v).strip() else None
+    out: dict = {"first_name": clean(g.get("ZFIRSTNAME")), "last_name": clean(g.get("ZLASTNAME")),
+                 "nickname": clean(g.get("ZNICKNAME")), "organization": clean(g.get("ZORGANIZATION")),
+                 "job_title": clean(g.get("ZJOBTITLE"))}
+    full = " ".join(x for x in (out["first_name"], clean(g.get("ZMIDDLENAME")), out["last_name"]) if x)
+    out["name"] = full or None
+    if g.get("ZBIRTHDAY") is not None:
+        out["birthday"] = _apple_date(g["ZBIRTHDAY"])
+
+    def multi(sql: str) -> list:
+        try:
+            return [x for x in conn.execute(sql, (pk,)).fetchall()]
+        except sqlite3.Error:
+            return []
+    order = "ORDER BY ZISPRIMARY DESC, ZORDERINGINDEX" if "ZISPRIMARY" in table_columns(conn, "ZABCDPHONENUMBER") else ""
+    out["phones"] = [str(x["ZFULLNUMBER"]).strip() for x in multi(
+        f"SELECT ZFULLNUMBER FROM ZABCDPHONENUMBER WHERE ZOWNER=? {order}") if x["ZFULLNUMBER"]]
+    order = "ORDER BY ZISPRIMARY DESC, ZORDERINGINDEX" if "ZISPRIMARY" in table_columns(conn, "ZABCDEMAILADDRESS") else ""
+    out["emails"] = [str(x["ZADDRESS"]).strip().lower() for x in multi(
+        f"SELECT ZADDRESS FROM ZABCDEMAILADDRESS WHERE ZOWNER=? {order}") if x["ZADDRESS"]]
+    pcols = table_columns(conn, "ZABCDPOSTALADDRESS")
+    if {"ZSTREET", "ZCITY"} <= pcols:
+        sel = ", ".join(c for c in ("ZSTREET", "ZCITY", "ZSTATE", "ZZIPCODE", "ZCOUNTRYNAME") if c in pcols)
+        rows = multi(f"SELECT {sel} FROM ZABCDPOSTALADDRESS WHERE ZOWNER=?")
+        if rows:
+            a = rows[0]
+            k = a.keys()
+            out["address"] = {"street": clean(a["ZSTREET"]), "city": clean(a["ZCITY"]),
+                              "state": clean(a["ZSTATE"]) if "ZSTATE" in k else None,
+                              "zip": clean(a["ZZIPCODE"]) if "ZZIPCODE" in k else None,
+                              "country": clean(a["ZCOUNTRYNAME"]) if "ZCOUNTRYNAME" in k else None}
+    return out
+
+
 # ---------------------------------------------------------------- connector
 
 class MessagesConnector(Connector):

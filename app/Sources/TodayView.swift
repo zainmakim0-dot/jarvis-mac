@@ -263,8 +263,34 @@ struct CardRow: View {
                     .buttonStyle(PillButtonStyle(kind: kind(a, index: i)))
                     .disabled(model.cardBusy.contains(card.id))
                 }
+                if let draft = suggestedReply {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(draft, forType: .string)
+                        model.flash("Suggested reply copied — paste it in Messages", symbol: "doc.on.doc.fill")
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "doc.on.doc").font(.system(size: 10, weight: .semibold))
+                            Text("Copy suggested reply")
+                        }
+                    }
+                    .buttonStyle(PillButtonStyle(kind: .prominent))
+                }
             }
         }
+    }
+
+    /// Reply cards carry a reply drafted overnight in your voice: "**Suggested reply** …" then "> " lines.
+    private var suggestedReply: String? {
+        guard card.kind == "reply", let md = card.body_md,
+              let r = md.range(of: "**Suggested reply**") else { return nil }
+        var lines: [String] = []
+        for ln in md[r.upperBound...].split(separator: "\n", omittingEmptySubsequences: false).dropFirst() {
+            if ln.hasPrefix(">") { lines.append(ln.dropFirst().trimmingCharacters(in: .whitespaces)) }
+            else if !lines.isEmpty { break }
+        }
+        let text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
     }
 
     private func label(_ a: CardAction) -> String {
@@ -279,6 +305,7 @@ struct CardRow: View {
         case "ask": return "bubble.left"
         case "open":
             let u = a.url ?? ""
+            if u.hasPrefix("sms:") || u.hasPrefix("imessage:") { return "message" }
             return u.hasPrefix("message:") ? "envelope" : (u.hasPrefix("http") ? "arrow.up.right" : "doc.text")
         default: return nil
         }
@@ -289,7 +316,9 @@ struct CardRow: View {
         // The one main thing to do: start a task, or open something Jarvis prepared (a brief, a report).
         func isMain(_ x: CardAction) -> Bool {
             if x.type == "task" { return true }
-            if x.type == "open", let u = x.url ?? x.href { return !(u.hasPrefix("message:") || u.hasPrefix("http")) }
+            if x.type == "open", let u = x.url ?? x.href {
+                return !(u.hasPrefix("message:") || u.hasPrefix("http") || u.hasPrefix("sms:") || u.hasPrefix("imessage:"))
+            }
             return false
         }
         let firstMain = (card.actions ?? []).firstIndex(where: isMain)

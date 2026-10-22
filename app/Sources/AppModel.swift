@@ -898,7 +898,8 @@ extension Array {
 /// only web / mail links open, and local files open only when they are plain documents. Anything
 /// else (apps, scripts, unknown types, other URL schemes) is never launched.
 enum SafeOpen {
-    static let schemes: Set<String> = ["http", "https", "mailto", "message"]
+    /// sms:/imessage: only open a conversation in Messages (nothing is sent), like mailto: opens a draft.
+    static let schemes: Set<String> = ["http", "https", "mailto", "message", "sms", "imessage"]
     static let documents: Set<String> = ["pdf", "txt", "md", "markdown", "csv", "tsv", "rtf", "json", "png", "jpg",
                                          "jpeg", "gif", "heic", "webp", "tiff", "doc", "docx", "xls", "xlsx",
                                          "ppt", "pptx", "pages", "numbers", "key", "ics", "eml", "emlx"]

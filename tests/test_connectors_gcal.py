@@ -140,24 +140,59 @@ def test_hostile_rrule_is_capped():
     assert len(out) <= gcal.MAX_INSTANCES and time.monotonic() - t0 < 5
 
 
-def test_old_hourly_rule_is_bounded_and_truncation_blocks_deletion():
+def test_impossible_rules():
+    assert gcal.impossible_rule("FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30")
+    assert gcal.impossible_rule("FREQ=YEARLY;BYYEARDAY=100")
+    assert not gcal.impossible_rule("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29")
+    assert not gcal.impossible_rule("FREQ=MONTHLY;BYMONTHDAY=31")
+    assert not gcal.impossible_rule("FREQ=MONTHLY;BYMONTHDAY=-1")
+    assert not gcal.impossible_rule("FREQ=WEEKLY;BYDAY=MO,WE")
+
+
+def test_rules_are_clamped_and_truncation_is_per_event():
     import time
     now = datetime.now()
-    hourly = "\r\n".join(["BEGIN:VEVENT", "UID:h@google.com", "DTSTART:20000101T000000Z", "RRULE:FREQ=HOURLY",
-                           "SUMMARY:hourly since 2000", "END:VEVENT"])
-    info = {}
+    lo, hi = (now - timedelta(days=30)).astimezone(), (now + timedelta(days=120)).astimezone()
+    impossible = "\r\n".join(f"BEGIN:VEVENT\r\nUID:imp{i}@google.com\r\nDTSTART:20000101T000000Z\r\n"
+                              f"RRULE:FREQ=HOURLY;BYMONTH=2;BYMONTHDAY=30\r\nSUMMARY:never\r\nEND:VEVENT"
+                              for i in range(20))
     t0 = time.monotonic()
-    evs, _ = gcal.components(gcal.unfold(f"BEGIN:VCALENDAR\r\n{hourly}\r\nEND:VCALENDAR\r\n"))
-    gcal.expand(evs, (now - timedelta(days=30)).astimezone(), (now + timedelta(days=120)).astimezone(), info)
-    assert info.get("truncated") and time.monotonic() - t0 < gcal.FEED_BUDGET_S + 2
+    evs, _ = gcal.components(gcal.unfold(f"BEGIN:VCALENDAR\r\n{impossible}\r\nEND:VCALENDAR\r\n"))
+    info = {}
+    assert gcal.expand(evs, lo, hi, info) == []
+    assert time.monotonic() - t0 < 5 and not info.get("truncated")
 
-    # a normal event is synced, then a truncated feed arrives without it: it must NOT be deleted
+    # a per-second rule is just dropped; it doesn't stop deletions of other events
+    spam = ("BEGIN:VEVENT\r\nUID:spam@google.com\r\nDTSTART:20200101T000000Z\r\nRRULE:FREQ=SECONDLY\r\n"
+            "SUMMARY:spam\r\nEND:VEVENT")
     good = feed(now)
     c = gcal.GoogleCalendarConnector(urls=[URL], fetch=lambda u: good)
     for it in c.fetch(None, 0):
         store.upsert_item(it)
     n = store.counts_by_source()["google_calendar"]
-    bad = f"BEGIN:VCALENDAR\r\n{hourly}\r\nEND:VCALENDAR\r\n"
-    c2 = gcal.GoogleCalendarConnector(urls=[URL], fetch=lambda u: bad)
-    list(c2.fetch(None, 0))
-    assert store.counts_by_source()["google_calendar"] == n
+    lines = good.split("\r\n")
+    a = lines.index("UID:one@google.com") - 1
+    b = lines.index("END:VEVENT", a) + 1
+    without_dentist = "\r\n".join(lines[:a] + lines[b:]).replace("END:VCALENDAR", spam + "\r\nEND:VCALENDAR")
+    c2 = gcal.GoogleCalendarConnector(urls=[URL], fetch=lambda u: without_dentist)
+    for it in c2.fetch(None, 0):
+        store.upsert_item(it)
+    assert store.counts_by_source()["google_calendar"] == n - 1
+
+
+def test_event_cut_short_keeps_only_its_own_entries(monkeypatch):
+    now = datetime.now()
+    good = feed(now)
+    c = gcal.GoogleCalendarConnector(urls=[URL], fetch=lambda u: good)
+    for it in c.fetch(None, 0):
+        store.upsert_item(it)
+    gyms = store.one("SELECT COUNT(*) n FROM items WHERE title LIKE 'Gym%'")["n"]
+    monkeypatch.setattr(gcal, "MAX_INSTANCES", 1)          # the weekly event is now cut short
+    lines = good.split("\r\n")
+    a = lines.index("UID:one@google.com") - 1
+    b = lines.index("END:VEVENT", a) + 1
+    c2 = gcal.GoogleCalendarConnector(urls=[URL], fetch=lambda u: "\r\n".join(lines[:a] + lines[b:]))
+    for it in c2.fetch(None, 0):
+        store.upsert_item(it)
+    assert store.one("SELECT COUNT(*) n FROM items WHERE title LIKE 'Gym%'")["n"] == gyms   # kept
+    assert not store.rows("SELECT 1 FROM items WHERE title LIKE 'Dentist%'")               # still deleted

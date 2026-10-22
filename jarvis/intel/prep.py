@@ -23,6 +23,7 @@ from typing import Callable
 from .. import config, models, store
 from . import dates
 
+LAST_STATS: dict = {}
 EMAIL_RX = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
 PUBLIC_DOMAINS = {"gmail.com", "googlemail.com", "icloud.com", "me.com", "mac.com", "outlook.com", "hotmail.com",
                   "live.com", "yahoo.com", "aol.com", "proton.me", "protonmail.com", "fastmail.com", "hey.com"}
@@ -604,6 +605,9 @@ def meeting_context(event_item_id: int) -> dict:
     mine = my_addresses()
     doms = my_domains(mine)
     people = [p for p in attendees(ev) if not (p.get("email") and p["email"] in mine)]
+    if not people:   # a personal calendar without invitees: people the title names ("Dinner with Aryan")
+        from .schedule import people_in_title
+        people = [{"name": e["name"], "email": None} for e in people_in_title(ev)]
     seen: set[int] = {ev["id"]}
     who = []
     for p in people:
@@ -753,8 +757,14 @@ def write_brief(event: dict, md: str) -> Path:
 
 def upgrade_briefs(progress: Callable[[str], None] | None = None,
                    should_stop: Callable[[], bool] | None = None) -> int:
-    """Overnight "prep" stage: rewrite open meeting_prep cards' briefs with the smart model."""
+    """Overnight "prep" stage: rewrite open meeting_prep cards' briefs with the smart model, and draft
+    suggested replies (in your voice) for the people waiting on you."""
     n = 0
+    try:
+        from .sidekick import draft_replies
+        LAST_STATS["reply_drafts"] = draft_replies(should_stop=should_stop, progress=progress)
+    except Exception as e:  # noqa: BLE001
+        LAST_STATS["reply_drafts_error"] = f"{type(e).__name__}: {e}"
     ok, _detail = models.available("smart")
     if not ok:
         if progress:

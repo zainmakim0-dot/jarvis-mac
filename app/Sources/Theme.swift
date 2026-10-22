@@ -57,6 +57,7 @@ struct KindStyle {
         case "expense": return .init(symbol: "creditcard.fill", color: Color(nsColor: .systemGreen))
         case "task": return .init(symbol: "checklist", color: Color(nsColor: .systemOrange))
         case "digest": return .init(symbol: "tray.full.fill", color: Color(nsColor: .systemIndigo))
+        case "reply": return .init(symbol: "bubble.left.and.text.bubble.right.fill", color: Color(nsColor: .systemGreen))
         default: return .init(symbol: "sparkles", color: Color(nsColor: .systemPurple))
         }
     }

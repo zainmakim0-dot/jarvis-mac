@@ -113,8 +113,11 @@ def stage_extract(ctx: Ctx) -> dict:
         if k == 0 or after == 0 or after >= before:
             break
         before = after
-    return {"items": n, "extractions": store.one("SELECT COUNT(*) n FROM extractions")["n"],
-            "pending": _pending_extract()}
+    out = {"items": n, "extractions": store.one("SELECT COUNT(*) n FROM extractions")["n"],
+           "pending": _pending_extract()}
+    if hasattr(extract, "messages_pass") and not ctx.stop():   # promises in your recent texts (bounded LLM pass)
+        out["messages_llm"] = extract.messages_pass(progress=ctx.say, should_stop=ctx.stop)
+    return out
 
 
 def stage_entities(ctx: Ctx) -> dict:
@@ -153,7 +156,10 @@ def stage_sidekick(ctx: Ctx) -> dict:
 def stage_prep(ctx: Ctx) -> dict:
     from ..intel import prep
     n = prep.upgrade_briefs(progress=ctx.say, should_stop=ctx.stop)
-    return {"briefs": n}
+    out = {"briefs": n}
+    if "reply_drafts" in getattr(prep, "LAST_STATS", {}):
+        out["reply_drafts"] = prep.LAST_STATS["reply_drafts"]
+    return out
 
 
 def stage_briefing(ctx: Ctx) -> dict:

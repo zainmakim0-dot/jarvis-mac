@@ -209,11 +209,13 @@ def test_commitments_only_from_own_text_and_relative_to_sent_date():
                           "from": "Priya Raman"}]
 
 
-def test_commitments_in_messages_need_me_lines_and_a_date():
+def test_commitments_in_messages_need_me_lines_date_optional():
     body = ("Alex Rivera: i'll book dinner for friday\nMe: ok\nMe: i'll pick up the cake tomorrow\n"
             "Me: i'll do the dishes")
     r = ex(body, title="Alex Rivera", kind="message")
-    assert r["task"] == [{"text": "I'll pick up the cake tomorrow", "due": "2026-10-22", "from": "Alex Rivera"}]
+    tasks = [{k: v for k, v in t.items() if k != "line"} for t in r["task"]]
+    assert tasks == [{"text": "I'll pick up the cake tomorrow", "due": "2026-10-22", "from": "Alex Rivera"},
+                     {"text": "I'll do the dishes", "from": "Alex Rivera"}]     # no date: still a task
 
 
 def test_received_mail_makes_no_tasks():

@@ -381,6 +381,7 @@ class Ctx:
     my_addrs: set = field(default_factory=set)
     work_addrs: set = field(default_factory=set)
     work_domains: set = field(default_factory=set)
+    skip_threads: set = field(default_factory=set)     # Messages threads with a bot or yourself
 
     @classmethod
     def build(cls) -> "Ctx":
@@ -399,7 +400,16 @@ class Ctx:
             if "email" in k and v and "@" in v:
                 mine.add(v.strip().lower())
         work = {a for a in mine if a.split("@")[-1] not in CONSUMER_DOMAINS}
-        return cls(mine, work, {a.split("@")[-1] for a in work})
+        return cls(mine, work, {a.split("@")[-1] for a in work}, _skip_threads())
+
+
+def _skip_threads() -> set:
+    try:
+        from . import conversations as C
+        mine = C.my_handles()
+        return {k for k, t in C.threads(days=RECENT_MESSAGE_DAYS + 70).items() if C.is_bot(t) or C.is_self_chat(t, mine)}
+    except Exception:  # noqa: BLE001
+        return set()
 
 
 # ---------------------------------------------------------------- rules: subscriptions
@@ -891,6 +901,162 @@ def commitments(text: str, ref: date, to_whom: str | None, require_date: bool = 
     return out
 
 
+# ---------------------------------------------------------------- casual commitments (texts)
+
+RECENT_MESSAGE_DAYS = 21          # only recent texts matter for Sidekick; older chat-days get the strict rule only
+_SLANG = [(r"\b(?:tmrw|tmrow|tmr|tmrrw|tmmrw|tomoro|tomorow|tommorow|tommorrow|tomm|2moro|2morrow|2mrw|2mro)\b", "tomorrow"),
+          (r"\b(?:2nite|tonite|tn)\b", "tonight"), (r"\b(?:2day|tday)\b", "today"), (r"\bwknd\b", "weekend")]
+_FILLER = (r"(?:ok(?:ay)?|kk?|ya+|yah|yea+h?|yes|yep|yup|ye|sure|bet|alr|alright|aight|fine|lol|haha+|oh|and|so|then|but"
+           r"|np|no worries|for sure|fs|deal|word|ight|okie|oki)")
+_CVERBS = (r"send|text|call|facetime|ft|get|grab|bring|pick\s+(?:\w+\s+)?up|drop\s+(?:\w+\s+)?off|come(?:\s+over|\s+by|\s+thru)?"
+           r"|be\s+(?:there|here|back|home|over|ready|on|down|outside|at|in)|head\s+(?:over|out)|pull\s+up|meet|stop\s+by"
+           r"|check|look\s+(?:into|at|for)|ask|tell|let\s+(?:you|u|ya|them|him|her|y'?all)\s+know|lyk|pay|venmo|e-?transfer"
+           r"|etransfer|share|give|lend|return|buy|order|book|make|cook|clean|finish|do|fix|help|show|email|dm|message"
+           r"|ping|remind|hand\s+in|submit|print|study|set\s+up|handle|cover|sort\s+out|find|write|read|review|update"
+           r"|join|talk|explain|go|leave|start|reach\s+out|hit\s+(?:you|u)\s+up|hmu|follow\s+up|wrap\s+up|charge|drive"
+           r"|walk|ride|carry|save|reserve|sign|forward|post|upload|download|record|film|edit|try|work\s+on|get\s+back|pu")
+_LEAD = (r"(?:i'?ll|i\s+will|i'?m\s+(?:gonna|going\s+to)|im\s+(?:gonna|going\s+to)|i\s+am\s+(?:gonna|going\s+to)|i'?mma|imma|ima"
+         r"|gonna|will|lemme|let\s+me)")
+_HEDGE = r"(?:also|def(?:initely)?|for\s+sure|just|totally|try\s+(?:and|to)|make\s+sure\s+(?:to|i)|quickly|actually)"
+_FIRST_PERSON = r"(?:i'?ll|i\s+will|i'?m\s+(?:gonna|going\s+to)|im\s+(?:gonna|going\s+to)|i\s+am\s+(?:gonna|going\s+to)|i'?mma|imma)"
+CASUAL_COMMIT_RX = re.compile(
+    rf"(?:(?:^|(?<=[.!,;:])\s*|\b{_FILLER}[\s,!]+)(?P<lead>{_LEAD})|\b(?P<lead2>{_FIRST_PERSON}))"
+    rf"\s+(?:{_HEDGE}\s+)?(?P<verb>{_CVERBS})\b", re.I)
+_TIMEWORD = (r"(?:today|tonight|tomorrow|later|soon|rn|right now|after\s+(?:work|school|class|practice|lunch|dinner|this"
+             r"|that|the\s+game|gym)|in\s+(?:a\s+(?:bit|sec|min|few)|\d+\s*(?:min|mins|minutes|hours?|hrs?))|at\s+\d{1,2}"
+             r"(?::\d\d)?\s*(?:am|pm)?|by\s+\d{1,2}|this\s+(?:weekend|week|morning|afternoon|evening)|on\s+my\s+way"
+             r"|(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?)")
+BARE_COMMIT_RX = re.compile(
+    rf"^(?:{_FILLER}[\s,!]+)*(?P<verb>send|text|call|facetime|bring|grab|pick\s+(?:\w+\s+)?up|drop\s+(?:\w+\s+)?off"
+    rf"|be\s+(?:there|here|back|home|over|ready|outside)|come|pay|venmo|e-?transfer|etransfer|finish|book|order|email|"
+    rf"submit|hand\s+in)\b(?=.*\b{_TIMEWORD}\b)", re.I)
+AGREE_RX = re.compile(r"^(?:(?:ok(?:ay)?|kk?|ya+|yea+h?|yes|yep|sure|bet|alr|alright|aight)[\s,!]+)*(?:will do|can do|on it"
+                      r"|i got (?:you|u|it)|i gotchu|got (?:you|u)|say less|i'?ll do it|ill do it|will do it|sounds good i'?ll)\b",
+                      re.I)
+_SKIP_COMMIT = re.compile(
+    r"\b(?:if|maybe|might|unless|would|could|should|wish|hope|idk|prolly|probs|probably|was\s+gonna|were\s+gonna|was\s+going\s+to|already|alr(?:eady)?"
+    r"\s+(?:sent|did|got|paid|called|told)|said|says|told\s+me|he'?ll|she'?ll|they'?ll|you'?ll|u'?ll|we'?ll)\b", re.I)
+_NEG_AFTER_LEAD = re.compile(r"^(?:i'?ll|ill|i\s+will|will|i'?m|im|gonna|imma)\s+(?:not|never|no\s+longer)\b|"
+                             r"\b(?:won'?t|wont|not\s+gonna|aint\s+gonna|ain'?t\s+gonna|never\s+gonna|can'?t|cant|dont|don'?t)\b",
+                             re.I)
+_IDIOMS = re.compile(r"\b(?:i'?ll|ill|let\s+me|lemme)\s+(?:be\s+(?:honest|real|fr|dead|fine|ok|okay|good|alright|right|"
+                     r"there\s+in\s+spirit)|take\s+that|pass|live|see\s+(?:if|what|how|about)|think|guess|know|see)\b"
+                     r"|\blet\s+(?:me|you|u)\s+know\b(?!\s+(?:when|by|if|tonight|tomorrow))", re.I)
+_ASKED_RX = re.compile(r"\b(?:can you|can u|could you|could u|pls|plz|please|text me|call me|ft me|send|bring|grab|remind"
+                       r"|pick (?:me|it|us) up|let me know|lmk|don'?t forget|make sure)\b", re.I)
+QUESTION_LEAD = re.compile(r"^(?:should|can|could|would|will\s+(?:u|you|ya)|do|does|did|are|r|is|what|wat|when|where|who|why|"
+                           r"how|which|wanna|want|shall)\b", re.I)
+_SOON = re.compile(r"\b(?:later|soon|rn|right now|after\s+(?:work|school|class|practice|lunch|dinner|this|that|the\s+game|gym)"
+                   r"|in\s+(?:a\s+(?:bit|sec|min|few)|\d+\s*(?:min|mins|minutes|hours?|hrs?)?)|at\s+\d{1,2}(?::\d\d)?\s*(?:am|pm)?"
+                   r"|by\s+\d{1,2}(?::\d\d)?\s*(?:am|pm)?|this\s+(?:morning|afternoon|evening)|on\s+my\s+way)\b", re.I)
+
+
+def norm_casual(text: str) -> str:
+    """Typographic + texting normalisation used for matching (not for display)."""
+    t = (text or "").replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+    t = re.sub(r"(?i)\bill\b(?=\s+(?:" + _HEDGE + r"\s+)?(?:" + _CVERBS + r")\b)", "i'll", t)
+    for rx, rep in _SLANG:
+        t = re.sub(rx, rep, t, flags=re.I)
+    return t
+
+
+def casual_due(text: str, ref: date) -> str | None:
+    """A due date only when the line itself says when (no inference): tmrw, tonight, friday, at 7, later…"""
+    t = norm_casual(text)
+    dms = [d for d in D.find_dates(t, ref, relative=True) if (d.date - ref).days >= 0]
+    if dms:
+        return dms[0].date.isoformat()
+    if _SOON.search(t):
+        return ref.isoformat()
+    return None
+
+
+def _display_commit(piece: str) -> str:
+    p = re.sub(r"(?i)^ill\b", "I'll", piece.strip())
+    p = re.sub(r"(?i)^i'll\b", "I'll", p)
+    p = re.sub(r"(?i)^im\b", "I'm", p)
+    p = re.sub(r"(?i)^i\b", "I", p)
+    p = re.sub(r"(?i)\bpu\b", "pull up", p)
+    p = re.sub(r"\s+", " ", p).strip(" ,;–—-")
+    return p[:1].upper() + p[1:]
+
+
+def casual_commitment(line: str, ref: date, prev_other: str | None = None) -> dict | None:
+    """One of the user's own text lines → {text, due?, kind: rule-type} if it's a commitment, else None.
+    Skips questions, hypotheticals, negations, past tense, reported/quoted speech, idioms and long pastes."""
+    raw = (line or "").strip()
+    if not raw or len(raw) > 220 or raw.startswith(('"', "“", "'", ">")):
+        return None
+    from .conversations import is_noise
+    if is_noise(raw):
+        return None
+    t = norm_casual(raw)
+    # the first clause that ends in '?' is a question, whatever comes after
+    clauses = [c.strip() for c in re.split(r"(?<=[.!?;])\s+|\n", t) if c.strip()]
+    for clause in clauses:
+        if clause.endswith("?") or QUESTION_LEAD.match(clause):
+            continue
+        if _SKIP_COMMIT.search(clause) or _NEG_AFTER_LEAD.search(clause) or _IDIOMS.search(clause):
+            continue
+        if re.search(r"[\"“][^\"”]{3,}[\"”]", clause):
+            continue   # quoting someone
+        if AGREE_RX.match(clause) and prev_other and len(prev_other) >= 8 and _ASKED_RX.search(prev_other) \
+                and len(clause.split()) <= 6:
+            ask = re.sub(r"\s+", " ", prev_other).strip()[:120]
+            return {"text": f"“{ask}” — you said “{raw[:40]}”", "due": casual_due(prev_other, ref), "kind": "agree"}
+        m = CASUAL_COMMIT_RX.search(clause)
+        kind = "lead"
+        if not m:
+            m = BARE_COMMIT_RX.search(clause)
+            kind = "bare"
+        if not m:
+            continue
+        gd = m.groupdict()
+        lead_grp = "lead" if gd.get("lead") else ("lead2" if gd.get("lead2") else None)
+        lead = (gd.get(lead_grp) or "").lower() if lead_grp else ""
+        if lead in ("will", "gonna") and m.start(lead_grp) > 0 and not re.match(
+                rf"^\W*(?:{_FILLER}[\s,!]+)*$", clause[:m.start(lead_grp)], re.I):
+            continue   # "it will", "you're gonna" — someone else's future
+        start = m.start(lead_grp) if kind == "lead" else m.start("verb")
+        piece = clause[start:]
+        piece = re.split(r"\s+(?:but|bc|because|cuz|since|lol|lmao|haha)\b", piece, flags=re.I)[0]
+        piece = piece.strip(" .!,;")
+        disp = _display_commit(re.sub("[\U0001F000-\U0001FAFF☀-➿️]+", "", piece).strip())
+        if len(disp) < 8:
+            continue
+        return {"text": disp, "due": casual_due(piece, ref), "kind": kind}
+    return None
+
+
+def message_commitments(it: dict, ref: date | None = None) -> list[dict]:
+    """Rule pass over a chat-day item's "Me:" lines (casual texting). Each: {text, due?, from?, line}."""
+    from .conversations import parse
+    ref = ref or D.to_date(it["ts"])
+    lines = parse(it.get("body"))
+    meta = it.get("meta") if isinstance(it.get("meta"), dict) else {}
+    group = bool(meta.get("group"))
+    out = []
+    prev_other = None
+    for ln in lines:
+        if not ln.me:
+            prev_other = ln.text
+            continue
+        c = casual_commitment(ln.text, ref, prev_other)
+        prev_other = None if c else prev_other
+        if not c:
+            continue
+        t = {"text": c["text"]}
+        if c.get("due"):
+            t["due"] = c["due"]
+        to = it.get("title") if not group else None
+        if to:
+            t["from"] = to
+        t["line"] = ln.idx
+        t["rule"] = c["kind"]
+        out.append(t)
+    return out
+
+
 def meeting_from_event(it: dict, ctx: Ctx) -> dict | None:
     meta = it.get("meta") or {}
     if meta.get("all_day"):
@@ -965,6 +1131,16 @@ def rules_for(it: dict, ctx: Ctx | None = None) -> tuple[list[Found], set[str]]:
         return found, pending
 
     if kind == "message":
+        recent = -3600 <= config.now() - float(it["ts"]) <= RECENT_MESSAGE_DAYS * 86400
+        if recent:
+            from .conversations import thread_key
+            if thread_key(it) in ctx.skip_threads:
+                return found, pending      # a bot / yourself: prompts and echoes aren't promises
+            for t in message_commitments(it, ref):
+                rule = t.pop("rule")
+                conf = {"bare": 0.5, "agree": 0.45}.get(rule, 0.55 if t.get("due") else 0.4)
+                found.append(_found("task", t, conf, fallback_ts=None))
+            return found, pending
         mine = "\n".join(ln[3:].strip() for ln in (it.get("body") or "").splitlines() if ln.startswith("Me:"))
         for t in commitments(mine, ref, it.get("title"), require_date=True):
             found.append(_found("task", t, 0.6, fallback_ts=None))
@@ -1320,6 +1496,248 @@ class _LLM:
             recs = [normalise(cat, r, text, ref, it.get("author")) for r in _llm_records(out, cat)]
             res[cat] = [r for r in recs if r]
         return res
+
+
+# ---------------------------------------------------------------- LLM pass: commitments in texts
+
+MSG_LLM_BUDGET = 60               # model calls per overnight run (resumes next run)
+MSG_LLM_LINES = 40                # lines of a chat-day shown to the model
+FUTURE_HINT = re.compile(
+    r"\b(?:i'?ll|ill|i will|imma|ima|i'?mma|gonna|going to|will do|can do|lemme|let me|on it|i got (?:you|u|it)|"
+    r"tomorrow|tonight|later|after (?:work|school|class|practice)|this weekend|be there|i can|on my way|omw|"
+    r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|at \d{1,2})\b", re.I)
+MSG_SYSTEM = ("You find promises a person made in their own text messages. Only report things the user (lines marked "
+              "ME) said they WILL do later: send, bring, call, pay, pick up, be somewhere, finish something. Not "
+              "questions, not maybes, not jokes, not things already done, not what other people will do, not "
+              "instructions to an assistant. Reply with one JSON object and nothing else.")
+COMMIT_MARKER = re.compile(r"\b(?:i'?ll|ill|i\s+will|imma|ima|i'?mma|i'?m\s+(?:gonna|going\s+to)|im\s+(?:gonna|going\s+to)"
+                           r"|i\s+can|will\s+do|can\s+do|on\s+it|i\s+got\s+(?:you|u|it)|lemme|let\s+me)\b", re.I)
+_STOP = set("the a an and or to of for in on at by with my your you u ur it is be i me we our this that these those "
+            "will ill i'll gonna going just so then them him her his their there here up out over off get got do "
+            "send".split())
+
+
+def _state_path():
+    return config.home() / "intel_state.json"
+
+
+def _load_state() -> dict:
+    try:
+        return json.loads(_state_path().read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_state(st: dict) -> None:
+    try:
+        p = _state_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(st))
+        tmp.replace(p)
+    except OSError:
+        pass
+
+
+def _run_key() -> str:
+    r = store.last_run("overnight")
+    return f"run:{r['id']}" if r and not r.get("finished") else ""
+
+
+def _body_hash(body: str | None) -> str:
+    import hashlib
+    return hashlib.sha1((body or "").encode()).hexdigest()[:12]
+
+
+def _future_line(text: str) -> bool:
+    from .conversations import is_noise
+    t = norm_casual(text or "")
+    if is_noise(text) or len(t) > 220 or t.rstrip().endswith("?") or QUESTION_LEAD.match(t):
+        return False
+    return bool(FUTURE_HINT.search(t) or CASUAL_COMMIT_RX.search(t) or BARE_COMMIT_RX.search(t))
+
+
+def msg_llm_prompt(it: dict, lines, ref: date) -> list[dict]:
+    shown = [ln for ln in lines][-MSG_LLM_LINES:]
+    body = "\n".join(f"{ln.idx}. {'ME' if ln.me else ln.speaker}: {ln.text[:300]}" for ln in shown)
+    who = it.get("title") or "them"
+    return [{"role": "user", "content":
+             f"Messages with {who} on {ref.strftime('%A')} {ref.isoformat()} (numbered lines; ME = the user):\n"
+             f"---\n{body}\n---\n"
+             "List the user's own commitments as JSON:\n"
+             '{"commitments": [{"line": <number of the ME line>, "task": "short task in plain words, e.g. '
+             '\\"Send Sam the notes\\"", "to": "who it is for, or null"}]}\n'
+             'Use only words and facts from the messages. Use {"commitments": []} when there are none.'}]
+
+
+def _grounded(text: str, source: str) -> bool:
+    words = [w for w in re.findall(r"[a-z0-9']+", norm_casual(text).lower()) if len(w) >= 3 and w not in _STOP]
+    if not words:
+        return False
+    src = norm_casual(source).lower()
+    hits = sum(1 for w in words if w in src or w.rstrip("s") in src)
+    return hits / len(words) >= 0.7
+
+
+def llm_message_commitments(it: dict, ctx: Ctx, llm: "_LLM") -> list[Found] | None:
+    """One call for a chat-day: validated commitments (Found) or None if the model gave nothing usable."""
+    from .conversations import parse
+    ref = D.to_date(it["ts"])
+    lines = [ln for ln in parse(it.get("body"))]
+    mine = {ln.idx: ln for ln in lines if ln.me}
+    llm.calls += 1
+    try:
+        out = models.chat_json(msg_llm_prompt(it, lines, ref), role="fast", system=MSG_SYSTEM)
+    except models.ModelUnavailable as e:
+        llm.ok, llm.detail = False, str(e)
+        return None
+    except Exception:  # noqa: BLE001
+        llm.errors += 1
+        return None
+    recs = out.get("commitments") if isinstance(out, dict) else out if isinstance(out, list) else None
+    if not isinstance(recs, list):
+        llm.errors += 1
+        return None
+    source = "\n".join(ln.text for ln in lines) + "\n" + (it.get("title") or "")
+    meta = it.get("meta") if isinstance(it.get("meta"), dict) else {}
+    res: list[Found] = []
+    seen_lines = set()
+    for r in recs:
+        if not isinstance(r, dict):
+            continue
+        try:
+            n = int(str(r.get("line")).strip().rstrip("."))
+        except (TypeError, ValueError):
+            continue
+        ln = mine.get(n)
+        task = _s(r.get("task") or r.get("text"))
+        if ln is None or not task or n in seen_lines or not (4 <= len(task) <= 120):
+            continue
+        t = norm_casual(ln.text)
+        if t.rstrip().endswith("?") or QUESTION_LEAD.match(t) or _SKIP_COMMIT.search(t) or _NEG_AFTER_LEAD.search(t):
+            continue
+        if not (COMMIT_MARKER.search(t) or AGREE_RX.match(t) or BARE_COMMIT_RX.search(t)):
+            continue    # the line has to be *you* saying you will (not you asking them to)
+        if not _grounded(task, source):
+            continue
+        if task.lower() in {f.data["text"].lower() for f in res}:
+            continue
+        seen_lines.add(n)
+        d = {"text": task[:1].upper() + task[1:], "line": n}
+        due = casual_due(ln.text, ref)
+        if due:
+            d["due"] = due
+        to = _s(r.get("to"))
+        if not meta.get("group") and it.get("title"):
+            d["from"] = it["title"]
+        elif to and to.lower() in source.lower():
+            d["from"] = to
+        res.append(_found("task", d, 0.6 if due else 0.5, "llm"))
+    return res
+
+
+def messages_pass(progress: Callable[[str], None] | None = None, should_stop: Callable[[], bool] | None = None,
+                  budget: int | None = None) -> dict:
+    """Overnight extract stage, after extract_pending: the model's look at your recent texts for promises.
+    At most `budget` (default MSG_LLM_BUDGET) calls per overnight run; the rest waits for the next run."""
+    t0 = time.time()
+    ctx = Ctx.build()
+    llm = _LLM()
+    try:
+        stats = message_llm_pass(ctx, llm, budget, should_stop=should_stop)
+    except Exception as e:  # noqa: BLE001 — the rules' results stand
+        stats = {"error": f"{type(e).__name__}: {e}"}
+    stats.update({"llm_available": llm.ok, "llm_errors": llm.errors, "seconds": round(time.time() - t0, 1)})
+    LAST_STATS["messages_llm"] = stats
+    if progress and stats.get("calls"):
+        progress(f"texts: {stats['calls']} model calls, {stats.get('added', 0)} new commitments, "
+                 f"{stats.get('refined', 0)} refined")
+    if stats.get("calls"):
+        store.log_activity("extract", f"looked for promises in {stats['calls']} recent conversations", stats)
+    return stats
+
+
+def message_llm_pass(ctx: Ctx, llm: "_LLM", budget: int | None = None,
+                     should_stop: Callable[[], bool] | None = None) -> dict:
+    """Run the model over recent chat-days with future-looking lines of yours (newest first), bounded
+    per overnight run and resumable (state in home()/intel_state.json)."""
+    budget = MSG_LLM_BUDGET if budget is None else budget
+    st = _load_state()
+    done: dict = st.setdefault("msg_llm", {})
+    run = _run_key()
+    b = st.setdefault("budget", {})
+    if run and b.get("run") == run:
+        used = int(b.get("calls") or 0)
+    else:
+        used = 0
+        b.update({"run": run, "calls": 0})
+    stats = {"candidates": 0, "calls": 0, "added": 0, "refined": 0, "rejected": 0}
+    if used >= budget:
+        return stats
+    since = config.now() - RECENT_MESSAGE_DAYS * 86400
+    from .conversations import parse, thread_key
+    rows = store.rows("SELECT * FROM items WHERE kind='message' AND ts>=? AND ts<=? AND extracted_at IS NOT NULL "
+                      "ORDER BY ts DESC", (since, config.now() + 3600))
+    cands = []
+    for it in rows:
+        h = _body_hash(it.get("body"))
+        if done.get(str(it["id"])) == h or thread_key(it) in ctx.skip_threads:
+            continue
+        if not any(ln.me and _future_line(ln.text) for ln in parse(it.get("body"))):
+            done[str(it["id"])] = h      # nothing to look at: never ask again for this content
+            continue
+        cands.append((it, h))
+    stats["candidates"] = len(cands)
+    if cands and not llm.usable():
+        _save_state(st)
+        return stats
+    keys = _existing_keys()
+    for it, h in cands:
+        if used >= budget or llm.ok is False or (should_stop and should_stop()):
+            break
+        used += 1
+        stats["calls"] += 1
+        found = llm_message_commitments(it, ctx, llm)
+        b["calls"] = used
+        if found is None:
+            continue
+        done[str(it["id"])] = h
+        existing = store.rows("SELECT * FROM extractions WHERE item_id=? AND kind='task'", (it["id"],))
+        by_line = {(x["data"] or {}).get("line"): x for x in existing if isinstance(x["data"], dict)}
+        got_lines = set()
+        conn = db.get()
+        for f in found:
+            line = f.data.get("line")
+            got_lines.add(line)
+            old = by_line.get(line)
+            if old is not None:
+                d = dict(old["data"])
+                d["rule_text"] = d.get("rule_text") or d.get("text")
+                d["text"] = f.data["text"]
+                if f.data.get("from") and not d.get("from"):
+                    d["from"] = f.data["from"]
+                conn.execute("UPDATE extractions SET data=?, confidence=?, method='llm' WHERE id=?",
+                             (json.dumps(d), max(f.confidence, float(old.get("confidence") or 0)), old["id"]))
+                stats["refined"] += 1
+                continue
+            k = ("task", _key("task", f.data))
+            if k in keys:
+                continue
+            keys.add(k)
+            store.add_extraction(it["id"], "task", f.data, f.ts, f.confidence, "llm")
+            stats["added"] += 1
+        # rule hits the model looked at and didn't call a promise: keep them, but quietly
+        for line, x in by_line.items():
+            if line is not None and line not in got_lines and x.get("method") == "rules":
+                d = dict(x["data"])
+                d["llm_rejected"] = True
+                conn.execute("UPDATE extractions SET data=?, confidence=? WHERE id=?",
+                             (json.dumps(d), min(0.3, float(x.get("confidence") or 0.3)), x["id"]))
+                stats["rejected"] += 1
+        conn.commit()
+        _save_state(st)
+    _save_state(st)
+    return stats
 
 
 # ---------------------------------------------------------------- dedupe keys

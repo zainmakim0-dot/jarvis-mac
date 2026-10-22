@@ -196,7 +196,10 @@ enum SelfTest {
         let no = ["file:///Applications/Calculator.app", "file:///tmp/x.command", "javascript:alert(1)",
                   "x-apple.systempreferences:com.apple.preference", "vnc://10.0.0.1", "ssh://host", "smb://srv/share",
                   "jarvis://tasks", "tel:123", "facetime://x", "data:text/html,hi"]
-        let wrong = ok.filter { !SafeOpen.allows(URL(string: $0)!) } + no.filter { SafeOpen.allows(URL(string: $0)!) }
+        // conversation links that only open Messages are allowed
+        let okMessages = ["sms:+15551234567", "imessage:friend@example.com"]
+        let wrong = (ok + okMessages).filter { !SafeOpen.allows(URL(string: $0)!) }
+            + no.filter { SafeOpen.allows(URL(string: $0)!) }
         if wrong.isEmpty {
             passed += 1
             print("ok    link policy: \(ok.count) allowed, \(no.count) refused")

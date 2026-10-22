@@ -16,7 +16,7 @@ def test_briefing_template_fallback(kb, fake_llm):
     assert intro.startswith("You have 1 thing on your calendar today, starting with Lunch at 12 PM.")
     assert "Most pressing:" in intro
     for section in ("## Today · Wednesday, Oct 21", "## Tomorrow", "## Prepared overnight", "## Renewals",
-                    "## Travel", "## Commitments due", "## Also worth a look", "## Notable new mail"):
+                    "## Travel", "## Your commitments", "## Also worth a look", "## Notable new mail"):
         assert section in md, section
     assert "Acme Q4 proposal review — with Dana Whitfield, Sam Lee · Zoom · *brief ready*" in md
     assert "Netflix renews Saturday — $22.99/mo" in md
@@ -36,4 +36,6 @@ def test_briefing_llm_intro(kb, fake_llm):
 
 def test_briefing_empty_kb(fake_llm):
     md = briefing.build_briefing(llm=False)
-    assert "Nothing on your calendar." in md and "Your calendar is clear today." in md
+    assert "Nothing needs you this morning" in md
+    assert "calendar" not in md    # no calendar connected: don't claim it's clear
+    assert "##" not in md          # empty sections are omitted, not shown as empty headings

@@ -2,7 +2,9 @@
 
     run_detectors(progress=None, llm=True) -> [card ids created/refreshed]
 
-Card kinds: subscription, meeting_prep, travel, expense, task, digest (see docs/DESIGN.md).
+Card kinds: subscription, meeting_prep, travel, expense, task, digest (see docs/DESIGN.md), and
+reply — someone is waiting on an answer from you in Messages (body_md carries a suggested reply in
+your voice, drafted overnight by draft_replies(); actions: "Reply in Messages" → sms:<handle>, "Got it").
 Dedupe keys are stable across runs, so re-running refreshes cards instead of duplicating
 them, and a card the user dismissed stays dismissed (store.upsert_card keeps the status).
 Cards whose underlying thing is over (renewal passed, meeting held, trip done, report
@@ -18,7 +20,7 @@ from typing import Callable
 from urllib.parse import quote_plus
 
 from .. import config, store
-from . import dates, prep
+from . import conversations, dates, prep, schedule
 
 DAY = 86400
 MEETING_HORIZON_H = 36
@@ -163,8 +165,10 @@ def detect_meetings(llm: bool = True) -> list[dict]:
         people = [p for p in prep.attendees(ev) if not (p.get("email") and p["email"] in mine)]
         external = [p for p in people if prep.is_external(p.get("email"), mine, doms)]
         names = [p.get("name") or "" for p in prep.attendees(ev)] + [store.profile().get("name") or ""]
-        if not external and (prep.is_trivial_topic(ev["title"], names) or not people):
+        named = [] if people else [{"name": e["name"], "email": None} for e in schedule.people_in_title(ev)]
+        if not external and not named and (prep.is_trivial_topic(ev["title"], names) or not people):
             continue
+        people = people or named
         md = prep.prepare_meeting(ev["id"], llm=llm)
         path = prep.write_brief(ev, md)
         start = dates.to_dt(ev["ts"])
@@ -295,28 +299,57 @@ def detect_expenses() -> list[dict]:
 
 # ---------------------------------------------------------------- commitments
 
+TASK_MIN_CONFIDENCE = 0.35      # rule hits the model looked at and rejected sit at 0.3
+TASK_MESSAGE_DAYS = 21          # promises made in texts older than this are stale
+TASK_UNDATED_DAYS = 7           # an undated promise in a text stays up for a week
+TASK_UNDATED_MAX = 5
+TASK_TEXT_OVERDUE_DAYS = 2      # a casual promise in a text ("i'll bring it tmrw") goes stale fast
+
+
 def detect_tasks() -> list[dict]:
     today = dates.today()
+    now = config.now()
     out = []
     lo = dates.day_start(today - timedelta(days=TASK_OVERDUE_DAYS))
     hi = dates.day_start(today + timedelta(days=TASK_SOON_DAYS + 1))
     seen: set[str] = set()
-    for x in store.rows("SELECT * FROM extractions WHERE kind='task' ORDER BY ts"):
+    undated = 0
+    rows = store.rows("SELECT x.*, i.ts its, i.kind ikind FROM extractions x JOIN items i ON i.id=x.item_id "
+                      "WHERE x.kind='task' ORDER BY x.ts, i.ts DESC")
+    rows.sort(key=lambda x: (x["ts"] is None, x["ts"] or 0, -(x["its"] or 0)))
+    for x in rows:
         d = x["data"] if isinstance(x["data"], dict) else {}
         text = str(d.get("text") or "").strip()
         due = dates.parse_date(d.get("due")) or (dates.to_date(x["ts"]) if x.get("ts") else None)
-        if not text or not due or d.get("done") or str(d.get("owner", "me")).lower() not in ("me", "user", "i", ""):
+        if not text or d.get("done") or str(d.get("owner", "me")).lower() not in ("me", "user", "i", ""):
             continue
-        ts = dates.day_start(due)
-        if not (lo <= ts < hi):
+        if float(x.get("confidence") or 0.5) < TASK_MIN_CONFIDENCE:
             continue
+        texted = x.get("ikind") == "message"
+        if texted and not (-3600 <= now - float(x["its"] or 0) <= TASK_MESSAGE_DAYS * DAY):
+            continue
+        if due is None:
+            # a promise in a recent text with no date: still worth a nudge, for a week
+            if not texted or now - float(x["its"] or 0) > TASK_UNDATED_DAYS * DAY or undated >= TASK_UNDATED_MAX:
+                continue
+            undated += 1
+            ts = None
+        else:
+            ts = dates.day_start(due)
+            if not (lo <= ts < hi):
+                continue
+            if texted and (today - due).days > TASK_TEXT_OVERDUE_DAYS:
+                continue
         key = f"task:{x['item_id']}:{_h(text)}"
         if key in seen:
             continue
         seen.add(key)
         it = store.get_item(x["item_id"]) or {}
-        days = (due - today).days
-        when = (f"overdue since {dates.fmt_day(due)}" if days < 0 else f"due {dates.fmt_day(due)}")
+        days = (due - today).days if due else None
+        if due is None:
+            when = f"no date — you said it {dates.fmt_day(dates.to_date(x['its']))}"
+        else:
+            when = (f"overdue since {dates.fmt_day(due)}" if days < 0 else f"due {dates.fmt_day(due)}")
         to = d.get("from") or d.get("to") or ""
         if not to and it:
             to = prep.person_name(it.get("author")) if it.get("kind") == "email" and not (it.get("meta") or {}).get("from_me") \
@@ -331,7 +364,7 @@ def detect_tasks() -> list[dict]:
                     "summary": summary, "body_md": f"- **{text}**\n- {when.capitalize()}\n"
                     + (f"- To: {to}\n" if to else "") + (f"- From: {it.get('title')}\n" if it.get("title") else ""),
                     "actions": actions, "sources": [x["item_id"]], "due_ts": ts,
-                    "priority": 1 if days <= 1 else 2})
+                    "priority": 1 if days is not None and days <= 1 else 2})
     return out
 
 
@@ -451,16 +484,51 @@ def _digest_entries() -> list[dict]:
     return entries
 
 
+def _day_word(d: date) -> str:
+    return dates.fmt_day(d)
+
+
+def _schedule_entries() -> list[dict]:
+    """Calendar problems worth a heads-up: overlaps (next ~2 days), an early start tomorrow, and
+    back-to-back events at two different places."""
+    now = config.now()
+    today = dates.today()
+    horizon = dates.day_start(today + timedelta(days=2)) + DAY
+    out: list[dict] = []
+    for a, b in schedule.conflicts(now, horizon):
+        d = dates.to_date(a["ts"])
+        out.append({"kind": "schedule", "item_id": a["id"], "due": d, "sources": [a["id"], b["id"]],
+                    "text": f"Overlap {_day_word(d)}: {schedule.fmt_event(a, True)} and {schedule.fmt_event(b, True)}"})
+    tomorrow = today + timedelta(days=1)
+    ev = schedule.early_start(tomorrow)
+    if ev:
+        out.append({"kind": "schedule", "item_id": ev["id"], "due": tomorrow, "sources": [ev["id"]],
+                    "text": f"Early start tomorrow: {schedule.fmt_event(ev)}"})
+    for a, b in schedule.tight(now, horizon):
+        d = dates.to_date(a["ts"])
+        pa = (a.get("meta") or {}).get("location") or ""
+        pb = (b.get("meta") or {}).get("location") or ""
+        out.append({"kind": "schedule", "item_id": b["id"], "due": d, "sources": [a["id"], b["id"]],
+                    "text": f"No gap to get from {pa} to {pb} {_day_word(d)}: {a['title']} ends "
+                            f"{dates.fmt_time(dates.to_dt(schedule._end(a)))}, {b['title']} starts "
+                            f"{dates.fmt_time(dates.to_dt(b['ts']))}"})
+    return out
+
+
 def detect_digest() -> list[dict]:
     entries = _digest_entries()
+    try:
+        entries += _schedule_entries()
+    except Exception:  # noqa: BLE001 — calendar oddities never sink the digest
+        traceback.print_exc()
     if not entries:
         return []
     today = dates.today()
-    order = {"signature": 0, "bill": 1, "delivery": 2}
-    entries.sort(key=lambda e: (order.get(e["kind"], 3), e["due"] or date.max))
-    labels = {"signature": "To sign", "bill": "Bills due", "delivery": "Deliveries"}
+    order = {"schedule": 0, "signature": 1, "bill": 2, "delivery": 3}
+    entries.sort(key=lambda e: (order.get(e["kind"], 4), e["due"] or date.max))
+    labels = {"schedule": "Your schedule", "signature": "To sign", "bill": "Bills due", "delivery": "Deliveries"}
     body = []
-    for kind in ("signature", "bill", "delivery"):
+    for kind in ("schedule", "signature", "bill", "delivery"):
         es = [e for e in entries if e["kind"] == kind]
         if es:
             body.append(f"## {labels[kind]}")
@@ -468,25 +536,127 @@ def detect_digest() -> list[dict]:
             body.append("")
     counts = {k: sum(e["kind"] == k for e in entries) for k in labels}
     parts = []
+    overlaps = sum(1 for e in entries if e["kind"] == "schedule" and e["text"].startswith("Overlap"))
+    if overlaps:
+        parts.append(f"{overlaps} calendar overlap{'s' * (overlaps != 1)}")
+    if any(e["kind"] == "schedule" and e["text"].startswith("Early start") for e in entries):
+        parts.append("an early start tomorrow")
+    tights = sum(1 for e in entries if e["kind"] == "schedule" and e["text"].startswith("No gap"))
+    if tights:
+        parts.append(f"{tights} tight change-over{'s' * (tights != 1)}")
     if counts["signature"]:
         parts.append(f"{counts['signature']} to sign")
     if counts["bill"]:
         parts.append(f"{counts['bill']} bill{'s' * (counts['bill'] != 1)} due")
     if counts["delivery"]:
         parts.append(f"{counts['delivery']} deliver{'ies' if counts['delivery'] != 1 else 'y'}")
-    urgent = any(e["kind"] == "bill" and e["due"] and (e["due"] - today).days <= 2 for e in entries) or counts["signature"]
+    urgent = any(e["kind"] == "bill" and e["due"] and (e["due"] - today).days <= 2 for e in entries) or counts["signature"] \
+        or any(e["kind"] == "schedule" and e["due"] and (e["due"] - today).days <= 1 and not e["text"].startswith("Early")
+               for e in entries)
     actions = []
     for e in entries[:3]:
         it = store.get_item(e["item_id"])
-        if it and it.get("url"):
+        if it and it.get("url") and e["kind"] != "schedule":
             actions.append({"label": f"Open: {it['title'][:40]}", "type": "open", "url": it["url"]})
     actions.append({"label": "Got it", "type": "dismiss"})
     dues = [dates.day_start(e["due"]) for e in entries if e["due"]]
     return [{"kind": "digest", "dedupe_key": f"digest:{today.isoformat()}",
              "title": "Also worth a look: " + ", ".join(parts), "summary": " · ".join(e["text"] for e in entries[:4]),
              "body_md": "\n".join(body).strip() + "\n", "actions": actions,
-             "sources": sorted({e["item_id"] for e in entries}),
+             "sources": sorted({i for e in entries for i in (e.get("sources") or [e["item_id"]])}),
              "due_ts": min(dues) if dues else dates.day_start(today) + DAY - 1, "priority": 1 if urgent else 2}]
+
+
+# ---------------------------------------------------------------- replies (waiting on you)
+
+REPLY_MAX_CARDS = 8
+REPLY_DRAFTS = 5
+DRAFT_HEADING = "**Suggested reply**"
+
+
+def _existing_draft(dedupe_key: str) -> str | None:
+    c = store.one("SELECT body_md FROM cards WHERE kind='reply' AND dedupe_key=?", (dedupe_key,))
+    return extract_draft((c or {}).get("body_md") or "")
+
+
+def extract_draft(body_md: str) -> str | None:
+    """The suggested reply stored in a reply card's body (the lines after the heading, '> ' stripped)."""
+    if DRAFT_HEADING not in (body_md or ""):
+        return None
+    tail = body_md.split(DRAFT_HEADING, 1)[1].split("\n", 1)[-1]
+    lines = []
+    for ln in tail.splitlines():
+        if ln.startswith(">"):
+            lines.append(ln[1:].strip())
+        elif lines:
+            break
+    return "\n".join(lines).strip() or None
+
+
+def _reply_body(r: dict, draft: str | None) -> str:
+    who = r["name"] if not r["group"] else f"{r['asked_by']} (in {r['title']})"
+    md = [f"**{who}** asked {r['ago']}:", f"> {conversations.quote(r['ask'], 280)}", ""]
+    if draft:
+        md += [DRAFT_HEADING + " — in your voice, not sent:", *[f"> {ln}" for ln in draft.splitlines() if ln.strip()], ""]
+    n = r["importance"]
+    md.append(f"- You and {r['asked_by'] if r['group'] else r['name']} texted back and forth on {n} day"
+              f"{'s' * (n != 1)} in the last 90")
+    return "\n".join(md).strip() + "\n"
+
+
+def detect_replies() -> list[dict]:
+    out = []
+    for r in conversations.waiting_on_me()[:REPLY_MAX_CARDS]:
+        key = f"reply:{r['key']}:{_h(r['last_line'] + str(int(r['ts'])))}"
+        draft = _existing_draft(key)
+        url = f"sms:{r['handle']}" if r["handle"] else "sms:"
+        title = f"{r['name']} is waiting on a reply" if not r["group"] else f"{r['asked_by']} asked you in {r['title']}"
+        out.append({"kind": "reply", "dedupe_key": key, "title": title[:120],
+                    "summary": f"“{conversations.quote(r['ask'], 120)}” — {r['ago']}.",
+                    "body_md": _reply_body(r, draft),
+                    "actions": [{"label": "Reply in Messages", "type": "open", "url": url},
+                                {"label": "Got it", "type": "dismiss"}],
+                    "sources": [r["item_id"]], "due_ts": None,
+                    "priority": 1 if r["importance"] >= 8 and (config.now() - r["ts"]) <= 3 * DAY else 2,
+                    "_r": r})
+    return out
+
+
+def draft_replies(limit: int = REPLY_DRAFTS, should_stop: Callable[[], bool] | None = None,
+                  progress: Callable[[str], None] | None = None) -> int:
+    """Overnight: a suggested reply in your voice (Double Tap) for the top open reply cards that don't
+    have one yet. Never sends anything. Returns how many were drafted."""
+    try:
+        from ..doubletap.draft import draft_reply
+    except Exception:  # noqa: BLE001
+        return 0
+    specs = {c["dedupe_key"]: c for c in detect_replies()}
+    open_cards = [c for c in store.cards() if c["kind"] == "reply" and c["dedupe_key"] in specs]
+    open_cards.sort(key=lambda c: -specs[c["dedupe_key"]]["_r"]["score"])
+    n = 0
+    for c in open_cards[:limit]:
+        if should_stop and should_stop():
+            break
+        if extract_draft(c.get("body_md") or ""):
+            continue
+        r = specs[c["dedupe_key"]]["_r"]
+        ctx = {"thread": "\n".join(r["thread_lines"]), "recipient": r["name"] if not r["group"] else r["asked_by"],
+               "kind": "message"}
+        try:
+            res = draft_reply(ctx, instructions=f"Reply to their last message: “{conversations.quote(r['ask'], 160)}”")
+        except Exception as e:  # noqa: BLE001 — model off: cards keep working without a draft
+            if progress:
+                progress(f"reply drafts skipped: {e}")
+            break
+        text = str((res or {}).get("text") or "").strip()
+        if not text:
+            continue
+        store.upsert_card("reply", c["dedupe_key"], c["title"], c["summary"], _reply_body(r, text), c.get("actions"),
+                          c.get("sources"), c.get("due_ts"), c["priority"])
+        n += 1
+    if progress and n:
+        progress(f"drafted {n} repl{'ies' if n != 1 else 'y'} in your voice")
+    return n
 
 
 # ---------------------------------------------------------------- driver
@@ -498,6 +668,7 @@ DETECTORS: dict[str, Callable[..., list[dict]]] = {
     "expense": detect_expenses,
     "task": detect_tasks,
     "digest": detect_digest,
+    "reply": detect_replies,
 }
 
 

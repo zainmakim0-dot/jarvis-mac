@@ -395,7 +395,112 @@ def _label_facts(text: str) -> dict[str, str]:
     return out
 
 
-def infer_profile() -> dict:
+def _uses_real_messages() -> bool:
+    """Contacts is read alongside the Messages connector (never for the demo persona or tests)."""
+    return bool(store.one("SELECT 1 x FROM items WHERE source='messages' LIMIT 1"))
+
+
+def me_card_facts(addressbook_dir=None) -> dict[str, str]:
+    """Profile facts from the macOS Contacts "My Card" (read-only)."""
+    from ..connectors.messages import me_card
+    try:
+        c = me_card(addressbook_dir)
+    except Exception:  # noqa: BLE001
+        c = None
+    if not c:
+        return {}
+    f: dict[str, str] = {}
+    if c.get("first_name"):
+        f["first_name"] = c["first_name"]
+    if c.get("last_name"):
+        f["last_name"] = c["last_name"]
+    if c.get("first_name") and c.get("last_name"):
+        f["name"] = c.get("name") or f"{c['first_name']} {c['last_name']}"
+    if c.get("nickname"):
+        f["nickname"] = c["nickname"]
+    if c.get("organization"):
+        f["company"] = c["organization"]
+    if c.get("job_title"):
+        f["job_title"] = c["job_title"]
+    if c.get("phones"):
+        f["phone"] = c["phones"][0]
+    if c.get("emails"):
+        f["email"] = c["emails"][0]
+        pers = [e for e in c["emails"] if e.split("@")[-1] in CONSUMER]
+        work = [e for e in c["emails"] if e.split("@")[-1] not in CONSUMER]
+        if pers:
+            f["personal_email"] = pers[0]
+        if work:
+            f["work_email"] = work[0]
+    a = c.get("address") or {}
+    if a.get("street") and a.get("city"):
+        street = re.sub(r"\s*\n\s*", ", ", a["street"])
+        f["address_line1"] = street.split(", ")[0]
+        if ", " in street:
+            f["address_line2"] = street.split(", ", 1)[1]
+        f["city"] = a["city"]
+        if a.get("state"):
+            f["state"] = a["state"]
+        if a.get("zip"):
+            f["zip"] = a["zip"]
+        if a.get("country"):
+            f["country"] = a["country"]
+        f["address"] = ", ".join(x for x in (street, a["city"]) if x) + \
+            (f", {a['state']}" if a.get("state") else "") + (f" {a['zip']}" if a.get("zip") else "")
+    if c.get("birthday"):
+        f["date_of_birth"] = c["birthday"]
+    return f
+
+
+_ADDRESS_RX = re.compile(r"^(?:hey|hi|hello|hiya|yo|ok|okay|thanks|thank you|ty|thx|bye|morning|good morning|night|"
+                         r"goodnight|good night|happy birthday|hbd|congrats|love you|miss you|sorry)[\s,!]+"
+                         r"([A-Za-z][a-z]{1,15})\b(?=\s*[!.,?]*\s*(?:$|[,!.]))", re.I)
+_NOT_NAMES = {"bro", "bruh", "man", "dude", "guys", "girl", "babe", "baby", "boo", "love", "mom", "dad", "mum", "sis",
+              "bestie", "king", "queen", "sir", "fam", "all", "everyone", "there", "again", "so", "too", "lol", "u",
+              "you", "ya", "y'all", "yall", "for", "a", "the", "and", "much", "lots", "man", "g", "homie", "buddy",
+              "pal", "mate", "chief", "boss", "son", "kid", "honey", "sweetie", "darling", "jk", "gang", "ok", "okay"}
+
+
+def messages_name_facts(first_hint: str | None = None) -> dict[str, str]:
+    """Your name from Messages: the contact name on a chat with yourself, else how several different
+    people greet you ("hey Sam", "thanks Sam") — only when it's unambiguous."""
+    from . import conversations as C
+    f: dict[str, str] = {}
+    hs, names = C.self_chat_handles()
+    phones = [h for h in hs if "@" not in h and len(re.sub(r"\D", "", h)) >= 10]
+    emails = [h.lower() for h in hs if "@" in h]
+    if phones:
+        f["phone"] = sorted(phones)[0]
+    if emails:
+        f["email"] = sorted(emails)[0]
+    full = [n for n in names if looks_like_person(n) and " " in n]
+    if full:
+        best = Counter(full).most_common(1)[0][0]
+        if not first_hint or best.split()[0].lower() == first_hint.lower():
+            f["name"] = best
+            f["first_name"], f["last_name"] = best.split()[0], best.split()[-1]
+            return f
+    if first_hint:
+        return f
+    by_name: dict[str, set] = defaultdict(set)
+    contacts = set()
+    for t in C.threads(days=365).values():
+        contacts |= {w.lower() for w in re.findall(r"[A-Za-z]+", t.title or "")}
+        if t.group:
+            continue
+        for ln in t.other_lines():
+            m = _ADDRESS_RX.match(ln.text.strip())
+            if m:
+                w = m.group(1).lower()
+                if w not in _NOT_NAMES and len(w) >= 2:
+                    by_name[w].add(t.key)
+    ranked = sorted(((len(v), k) for k, v in by_name.items() if k not in contacts), reverse=True)
+    if ranked and ranked[0][0] >= 3 and (len(ranked) == 1 or ranked[0][0] >= 2 * ranked[1][0]):
+        f["first_name"] = ranked[0][1].capitalize()
+    return f
+
+
+def infer_profile(addressbook_dir=None) -> dict:
     sent = store.rows("SELECT author, body, meta, participants FROM items WHERE kind='email' "
                       "AND json_extract(meta,'$.from_me')=1")
     facts: dict[str, str] = {}
@@ -485,6 +590,38 @@ def infer_profile() -> dict:
     if addr:
         facts.update(addr)
     facts.update({k: v for k, v in labelled.items() if v})
+
+    # Contacts "My Card" and Messages — for people who text more than they email
+    card = me_card_facts(addressbook_dir) if (addressbook_dir is not None or _uses_real_messages()) else {}
+    if card:
+        if card.get("name") or not facts.get("name"):
+            for k in ("name", "first_name", "last_name"):
+                if card.get(k):
+                    facts[k] = card[k]
+        if facts.get("name") and card.get("first_name") and not card.get("last_name") \
+                and facts["name"].split()[0].lower() != card["first_name"].lower():
+            facts.pop("name", None)
+            facts.pop("last_name", None)
+        for k, v in card.items():
+            if k in ("name", "first_name", "last_name"):
+                continue
+            if k == "email" and facts.get("email"):
+                continue    # the address you actually send from wins
+            if k.startswith("address") or k in ("city", "state", "zip", "country"):
+                facts[k] = v       # your own card beats an address seen in an order confirmation
+                continue
+            facts.setdefault(k, v)
+    if _uses_real_messages() or addressbook_dir is not None:
+        try:
+            mf = messages_name_facts(facts.get("first_name"))
+        except Exception:  # noqa: BLE001
+            mf = {}
+        for k, v in mf.items():
+            if k in ("name", "last_name") and facts.get("name"):
+                continue
+            facts.setdefault(k, v)
+    if facts.get("name") and not facts.get("first_name"):
+        facts["first_name"] = facts["name"].split()[0]
 
     for k, v in facts.items():
         if v:

@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
-from dateutil.rrule import rrulestr
+from dateutil.rrule import rrule, rruleset, rrulestr
 
 from .. import config, db, store
 from . import Connector
@@ -136,8 +136,9 @@ def _attendee(params: dict, value: str) -> dict:
 def expand(events: list[list[tuple[str, dict, str]]], start: datetime, end: datetime,
            info: dict | None = None) -> list[dict]:
     """Concrete event instances in [start, end): recurring events expanded, overrides and cancellations applied.
-    Bounded work (MAX_STEPS per event, FEED_BUDGET_S overall); if anything was cut short, info["truncated"]
-    is set so the caller doesn't treat missing events as deleted."""
+    Bounded work: each rule is clamped to the window, MAX_STEPS per event, FEED_BUDGET_S per feed. What was
+    cut short is reported so the caller doesn't treat missing events as deleted: info["truncated_uids"]
+    (those events only) and info["truncated"] (the whole feed: budget exhausted)."""
     import time as _time
     info = info if info is not None else {}
     deadline = _time.monotonic() + FEED_BUDGET_S
@@ -186,15 +187,24 @@ def expand(events: list[list[tuple[str, dict, str]]], start: datetime, end: date
             masters[ev["uid"]] = ev
 
     out: list[dict] = []
+    cut = info.setdefault("truncated_uids", set())
     for uid, ev in masters.items():
+        if _time.monotonic() > deadline:
+            info["truncated"] = True
+            break
         length = ev["end"] - ev["start"]
         if ev["rrule"]:
-            if re.search(r"FREQ=(SECONDLY|MINUTELY)", ev["rrule"], re.I):
-                info["truncated"] = True      # no real calendar repeats every second/minute; don't try
-                continue
+            if re.search(r"FREQ=(SECONDLY|MINUTELY)", ev["rrule"], re.I) or impossible_rule(ev["rrule"]):
+                continue                      # never produced by Google Calendar / can never match: dropped
             try:
-                rs = rrulestr(ev["rrule"], dtstart=ev["start"], forceset=True)
-            except (ValueError, TypeError):
+                r = rrulestr(ev["rrule"], dtstart=ev["start"])
+                if isinstance(r, rrule) and r._count is None:
+                    # never search past the window (an impossible rule would otherwise scan to year 9999)
+                    r = r.replace(until=min(r._until, end) if r._until else end)
+                rs = rruleset()
+                rs.rrule(r)
+            except (ValueError, TypeError, AttributeError):
+                cut.add(uid)
                 continue
             for d in ev["rdates"]:
                 rs.rdate(d)
@@ -206,7 +216,10 @@ def expand(events: list[list[tuple[str, dict, str]]], start: datetime, end: date
             for steps, s in enumerate(rs):
                 if s >= end:
                     break
-                if steps >= MAX_STEPS or len(starts) >= MAX_INSTANCES or _time.monotonic() > deadline:
+                if steps >= MAX_STEPS or len(starts) >= MAX_INSTANCES:
+                    cut.add(uid)
+                    break
+                if _time.monotonic() > deadline:
                     info["truncated"] = True
                     break
                 if s >= lo:
@@ -229,6 +242,25 @@ def expand(events: list[list[tuple[str, dict, str]]], start: datetime, end: date
         if inst.get("status") != "CANCELLED" and start <= inst["start"] < end:
             out.append(inst)
     return out
+
+
+_MONTH_DAYS = {1: 31, 2: 29, 3: 31, 4: 30, 5: 31, 6: 30, 7: 31, 8: 31, 9: 30, 10: 31, 11: 30, 12: 31}
+
+
+def impossible_rule(rule: str) -> bool:
+    """Rules dateutil would scan to the year 9999 for (it only checks UNTIL when something matches):
+    BYYEARDAY / BYWEEKNO (Google Calendar never writes them) and BYMONTHDAY values no BYMONTH month has."""
+    parts = dict(p.split("=", 1) for p in rule.upper().split(";") if "=" in p)
+    if "BYYEARDAY" in parts or "BYWEEKNO" in parts:
+        return True
+    if "BYMONTHDAY" in parts:
+        try:
+            days = [int(d) for d in parts["BYMONTHDAY"].split(",") if d]
+            months = [int(m) for m in parts.get("BYMONTH", "").split(",") if m] or list(range(1, 13))
+        except ValueError:
+            return True
+        return not any(abs(d) <= _MONTH_DAYS.get(m, 0) and d != 0 for d in days for m in months)
+    return False
 
 
 def _duration(v: str) -> timedelta | None:
@@ -311,16 +343,20 @@ class GoogleCalendarConnector(Connector):
                 seen.add(item.ext_id)
                 yield item
         if info.get("truncated"):
-            # we didn't see everything, so "missing" doesn't mean "deleted": keep what we have
-            store.log_activity("ingest", "Google Calendar: some repeating events were too large to read in full; "
+            # the feed wasn't read to the end, so "missing" doesn't mean "deleted": keep what we have
+            store.log_activity("ingest", "Google Calendar: the calendar took too long to read in full; "
                                "nothing was removed this time")
             self.new_cursor = now.isoformat(timespec="seconds")
             return
+        keep = info.get("truncated_uids") or set()
+        if keep:
+            store.log_activity("ingest", f"Google Calendar: {len(keep)} repeating event(s) were too large to read "
+                               "in full; their existing entries were kept")
         # events in the window that disappeared from Google (deleted / cancelled / moved out)
         conn = db.get()
         stale = [r["ext_id"] for r in conn.execute(
             "SELECT ext_id FROM items WHERE source=? AND ts>=? AND ts<?", (self.name, lo.timestamp(), hi.timestamp()))
-            if r["ext_id"] not in seen]
+            if r["ext_id"] not in seen and r["ext_id"].rsplit(":", 1)[0] not in keep]
         for ext in stale:
             conn.execute("DELETE FROM items WHERE source=? AND ext_id=?", (self.name, ext))
         conn.commit()
