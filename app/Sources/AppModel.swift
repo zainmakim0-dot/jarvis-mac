@@ -108,6 +108,7 @@ final class AppModel {
     var takeoverGoal = "" { didSet { if takeoverGoal != linkGoal { linkGoal = nil } } }
     /// The goal text exactly as a jarvis:// link filled it in (nil once you edit it or it's started).
     var linkGoal: String?
+    var unfocusTakeoverToken = 0
     var takeoverStarting = false
     var draft = DraftBox()
     var loginItemEnabled = SMAppService.mainApp.status == .enabled
@@ -605,15 +606,32 @@ final class AppModel {
     /// A link may only suggest a goal: it is shown with a warning and the field is NOT focused,
     /// so a stray Return can't start it — you read it and press Take Over yourself.
     func suggestTakeoverFromLink(_ goal: String) {
-        let clean = String(goal.filter { !$0.isNewline && $0 != "\t" }.prefix(300))
+        // no control or invisible formatting characters (bidi overrides, zero-width…): what you read is what runs
+        let scalars = goal.unicodeScalars.map { s -> Character in
+            switch s.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator: return " "
+            default: return Character(s)
+            }
+        }
+        let clean = String(String(scalars).split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").prefix(300))
+        show(.tasks)
+        guard !clean.isEmpty else { return }
+        // never replace something you typed yourself
+        let typed = takeoverGoal.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !typed.isEmpty && linkGoal == nil {
+            flash("A link suggested a Take Over goal; your own text was kept", symbol: "link")
+            return
+        }
         takeoverGoal = clean
         linkGoal = clean
-        show(.tasks)
+        unfocusTakeoverToken += 1
     }
 
-    func startTakeover() {
+    /// `viaButton`: a goal a link filled in only starts from an explicit click on Take Over, never from Return.
+    func startTakeover(viaButton: Bool = false) {
         let goal = takeoverGoal.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !goal.isEmpty, !takeoverStarting else { return }
+        guard linkGoal == nil || viaButton else { return }
         takeoverStarting = true
         errors["takeover"] = nil
         Task {

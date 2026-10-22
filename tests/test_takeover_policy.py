@@ -116,3 +116,13 @@ def test_control_newline_chords_count_as_return_in_mac_apps():
     for key in ("Control+m", "Control+j", "Control+o", "ctrl+M"):
         assert _policy.needs_approval({"type": "press", "key": key}, el, executor="screen"), key
     assert _policy.needs_approval({"type": "press", "key": "Control+a"}, el, executor="screen") is None
+
+
+def test_code_app_families_match():
+    for app, bid in (("IntelliJ IDEA CE", "com.jetbrains.intellij.ce"), ("PyCharm Professional Edition", ""),
+                     ("Visual Studio Code - Insiders", "com.microsoft.VSCodeInsiders"), ("", "com.jetbrains.goland"),
+                     ("Sublime Text", "com.sublimetext.4"), ("Zed Preview", "dev.zed.Zed-Preview")):
+        r = _policy.app_reason(app, bid)
+        assert r and r["every"] is True, (app, bid)
+    assert _policy.app_reason("Notes", "com.apple.Notes") is None
+    assert _policy.app_reason("Codeshot", "com.example.codeshot") is None   # not "code -"

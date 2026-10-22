@@ -23,9 +23,9 @@ struct TakeOverBox: View {
             } else {
                 HStack(spacing: 8) {
                     PanelTextField(placeholder: "e.g. In Calculator, compute 12 × 7", text: $model.takeoverGoal,
-                                   onSubmit: { model.startTakeover() })
+                                   onSubmit: { model.startTakeover(viaButton: false) })
                         .focused($focused)
-                    Button { model.startTakeover() } label: {
+                    Button { model.startTakeover(viaButton: true) } label: {
                         if model.takeoverStarting { ProgressView().controlSize(.mini) } else { Text("Take Over") }
                     }
                     .buttonStyle(PillButtonStyle(kind: .prominent, small: false))
@@ -34,7 +34,7 @@ struct TakeOverBox: View {
                     .help("Jarvis takes over in 3 seconds; press esc to stop")
                 }
                 if model.linkGoal != nil {
-                    Label("Filled in from a link — read it carefully before you press Take Over.",
+                    Label("Filled in from a link — read it carefully. Only the Take Over button starts it (Return won’t).",
                           systemImage: "link.badge.plus")
                         .font(.caption11.weight(.semibold))
                         .foregroundStyle(.orange)
@@ -53,7 +53,8 @@ struct TakeOverBox: View {
         }
         .card(padding: 14)
         .onChange(of: model.focusTakeoverToken) { _, _ in focused = true }
-        .onAppear { if model.focusTakeoverToken > 0 { focused = true } }
+        .onChange(of: model.unfocusTakeoverToken) { _, _ in focused = false }
+        .onAppear { if model.focusTakeoverToken > 0 && model.linkGoal == nil { focused = true } }
     }
 
     private var activeRow: some View {

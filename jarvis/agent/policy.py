@@ -152,6 +152,26 @@ def _norm_app(name: str | None) -> str:
     return n.rsplit("/", 1)[-1]
 
 
+# Families: editions and channels of the same tools ("IntelliJ IDEA CE", "Visual Studio Code - Insiders",
+# com.jetbrains.pycharm.ce, com.microsoft.VSCodeInsiders...).
+CODE_BUNDLE_PREFIXES = ("com.jetbrains.", "com.microsoft.vscode", "com.sublimetext.", "com.todesktop.", "dev.zed.",
+                        "com.exafunction.", "com.googlecode.iterm", "dev.warp.", "com.mitchellh.ghostty",
+                        "com.apple.dt.", "com.google.android.studio", "com.panic.nova", "io.alacritty",
+                        "org.alacritty", "net.kovidgoyal.kitty", "com.github.wez.wezterm", "com.docker.")
+CODE_NAME_PREFIXES = ("intellij idea", "pycharm", "webstorm", "goland", "rubymine", "phpstorm", "clion", "rider",
+                      "datagrip", "dataspell", "rustrover", "aqua", "android studio", "visual studio code", "code -",
+                      "cursor", "zed", "windsurf", "sublime text", "xcode", "iterm", "warp", "ghostty", "wezterm",
+                      "terminal", "script editor", "parallels desktop", "docker desktop")
+
+
+def is_code_app(names: set[str]) -> bool:
+    """Can keystrokes in this app run code? Exact names, plus whole families by bundle id / name prefix."""
+    for n in names:
+        if n in CODE_APPS or n.startswith(CODE_BUNDLE_PREFIXES) or n.startswith(CODE_NAME_PREFIXES):
+            return True
+    return False
+
+
 def app_reason(app: str | None, bundle_id: str | None = None, window_title: str | None = None) -> dict | None:
     """Take Over: {"reason", "every": bool} when acting in this app needs approval (every action, or
     only the first one), else None."""
@@ -164,7 +184,7 @@ def app_reason(app: str | None, bundle_id: str | None = None, window_title: str 
     if names & SETTINGS_APPS and PRIVACY_TITLES.search(window_title or ""):
         return {"every": True, "reason": "This is System Settings › Privacy & Security, so Jarvis asks before "
                                          "every action there"}
-    if names & CODE_APPS:
+    if is_code_app(names):
         return {"every": True, "reason": f"{label} can run code, so Jarvis asks before every action there"}
     from .desktop import is_sensitive_app
     if any(is_sensitive_app(n) for n in names):
