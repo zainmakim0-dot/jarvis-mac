@@ -72,6 +72,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel = PanelController(model: model, statusItem: statusItem.item)
         statusItem.onToggle = { [weak self] in self?.panel.toggle() }
         statusItem.onOpen = { [weak self] in self?.panel.show() }
+        statusItem.onTakeOver = { [weak self] in
+            self?.panel.show(section: .tasks)
+            self?.model.focusTakeover()
+        }
+        model.onTakeoverStart = { [weak self] in
+            // The panel must not be in the way, and the app Jarvis works in must be in front again.
+            self?.panel.close()
+            NSApp.hide(nil)
+            self?.statusItem.update()
+        }
         notifier.onOpen = { [weak self] section in self?.panel.show(section: section) }
         notifier.visibleSection = { [weak self] in
             guard let self, self.panel.isShown else { return nil }
@@ -101,7 +111,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    /// jarvis://today | ask[?q=…] | tasks | settings | new-task | menu — open the panel there (scripts, Shortcuts).
+    /// jarvis://today | ask[?q=…] | tasks | settings | new-task | takeover[?goal=…] | menu — open the panel there
+    /// (scripts, Shortcuts). takeover only fills in the goal: you press Take Over yourself, so a link can never
+    /// start driving your Mac on its own.
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where url.scheme == "jarvis" {
             let target = (url.host ?? url.path).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -112,6 +124,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if target == "new-task" {
                 panel.show(section: .tasks)
                 model.push(.newTask)
+            } else if target == "takeover" {
+                let goal = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                    .queryItems?.first(where: { $0.name == "goal" })?.value
+                panel.show(section: .tasks)
+                model.focusTakeover(goal: goal.map { String($0.prefix(1000)) })
             } else {
                 panel.show(section: PanelSection(rawValue: target) ?? .today)
             }

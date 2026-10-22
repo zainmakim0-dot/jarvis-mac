@@ -68,6 +68,8 @@ final class AppModel {
     @ObservationIgnored var notifier: Notifier?
     @ObservationIgnored var onStatusChange: (() -> Void)?
     @ObservationIgnored var onClosePanel: (() -> Void)?
+    /// Take Over started (or a takeover step was approved): get the panel out of the way.
+    @ObservationIgnored var onTakeoverStart: (() -> Void)?
 
     var backendState: Backend.State = .starting("Starting Jarvis…")
 
@@ -76,6 +78,7 @@ final class AppModel {
     var routes: [Route] = []
     var panelOpen = false { didSet { if panelOpen { wake() } } }
     var focusAskToken = 0
+    var focusTakeoverToken = 0
 
     // Data
     var status: Status?
@@ -101,8 +104,9 @@ final class AppModel {
     var cardStarted: [Int: Int] = [:]
     var taskBusy: Set<Int> = []
     var expandedTasks: Set<Int> = []
-    var demoStarting = false
     var voiceRebuilding = false
+    var takeoverGoal = ""
+    var takeoverStarting = false
     var draft = DraftBox()
     var loginItemEnabled = SMAppService.mainApp.status == .enabled
     var loginItemNeedsApproval = SMAppService.mainApp.status == .requiresApproval
@@ -133,6 +137,8 @@ final class AppModel {
     var approvalsCount: Int { status?.counts?.approvals ?? 0 }
     var runActive: Bool { (status?.run_active ?? false) || (runCurrent?.running ?? false) || runCurrent?.external != nil }
     var agentActive: Bool { (status?.counts?.tasks_active ?? 0) > 0 }
+    var takeover: TakeoverState? { status?.takeover }
+    var takeoverActive: Bool { takeover?.active ?? false }
 
     // MARK: - Navigation
 
@@ -180,7 +186,7 @@ final class AppModel {
                 let interval: Double
                 if !self.isReady { interval = 2 }
                 else if self.failures > 0 { interval = min(30, pow(2, Double(self.failures))) }
-                else { interval = self.panelOpen ? 1.5 : 10 }
+                else { interval = (self.panelOpen || self.takeoverActive) ? 1.5 : 10 }
                 await self.sleep(interval)
             }
         }
@@ -205,7 +211,7 @@ final class AppModel {
     func invalidate(_ keys: String...) { for k in keys { last[k] = nil }; wake() }
 
     private func tick() async {
-        if due("status", panelOpen ? 3 : 9.5) { await refreshStatus() }
+        if due("status", takeoverActive ? 1.4 : panelOpen ? 3 : 9.5) { await refreshStatus() }
         guard isReady, failures == 0 else { return }
         if due("approvals", 60) || (status?.counts?.approvals ?? 0) != (lastApprovalCount ?? -1) {
             lastApprovalCount = status?.counts?.approvals ?? 0
@@ -216,6 +222,7 @@ final class AppModel {
         switch section {
         case .today:
             if due("today", 20) { await refreshToday() }
+            if (status?.counts?.items ?? 1) == 0, due("setup", 8) { await refreshStatus(full: true) }  // setup checklist
             markCardsSeen()
         case .tasks:
             if due("tasks", 3) { await refreshTasks() }
@@ -550,6 +557,7 @@ final class AppModel {
                                : "Rejected. Nothing was submitted.",
                       symbol: approved ? "checkmark.circle.fill" : "hand.raised.fill")
                 invalidate("tasks", "status")
+                if approved && task.kind == "takeover" { onTakeoverStart?() }   // give the screen back to Jarvis
             } catch {
                 if let e = error as? APIError, !e.isCancelled {
                     errors["task-\(task.id)"] = e.isConnection ? "Jarvis isn't reachable right now." : e.message
@@ -584,6 +592,87 @@ final class AppModel {
         }
     }
 
+    // MARK: - Take Over
+
+    func focusTakeover(goal: String? = nil) {
+        if let goal { takeoverGoal = goal }
+        show(.tasks)
+        focusTakeoverToken += 1
+    }
+
+    func startTakeover() {
+        let goal = takeoverGoal.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !goal.isEmpty, !takeoverStarting else { return }
+        takeoverStarting = true
+        errors["takeover"] = nil
+        Task {
+            defer { takeoverStarting = false }
+            do {
+                let t: TaskInfo = try await api.post("/api/takeover", ["goal": goal], timeout: 20)
+                takeoverGoal = ""
+                tasks = [t] + (tasks ?? []).filter { $0.id != t.id }
+                onTakeoverStart?()                      // close the panel: it must not be in the way
+                await refreshStatus()
+                invalidate("tasks", "status")
+            } catch {
+                if let e = error as? APIError, !e.isCancelled {
+                    errors["takeover"] = e.isConnection ? "Jarvis isn't reachable right now." : e.message
+                }
+            }
+        }
+    }
+
+    func stopTakeover() {
+        Task {
+            do {
+                let _: Ignored = try await api.post("/api/takeover/stop")
+                flash("Stopped. Your Mac is yours again.", symbol: "hand.raised.fill")
+            } catch {
+                if let e = error as? APIError, !e.isCancelled, e.status != 409 { errors["takeover"] = e.message }
+            }
+            await refreshStatus()
+            invalidate("tasks")
+        }
+    }
+
+    func pauseTakeover() {
+        Task {
+            _ = try? await api.post("/api/takeover/pause", as: Ignored.self)
+            await refreshStatus()
+        }
+    }
+
+    func resumeTakeover() {
+        guard let id = takeover?.task_id else { return }
+        resume(taskID: id)
+    }
+
+    func resume(taskID id: Int) {
+        taskBusy.insert(id)
+        Task {
+            defer { taskBusy.remove(id) }
+            do {
+                let t: TaskInfo = try await api.post("/api/tasks/\(id)/resume", timeout: 30)
+                taskDetails[t.id] = t
+                notifier?.clearApproval(id)
+                onTakeoverStart?()
+                invalidate("tasks", "status")
+            } catch {
+                if let e = error as? APIError, !e.isCancelled { errors["task-\(id)"] = e.message }
+            }
+        }
+    }
+
+    func recheckPermissions() {
+        Task {
+            if let s: Status = try? await api.get("/api/status?full=true&refresh=true") {
+                fullStatus = s
+                status = s
+                onStatusChange?()
+            }
+        }
+    }
+
     func toggleExpanded(_ id: Int) {
         withAnimation(.easeOut(duration: 0.18)) {
             if expandedTasks.contains(id) { expandedTasks.remove(id) } else { expandedTasks.insert(id) }
@@ -615,12 +704,12 @@ final class AppModel {
         Task { _ = await patchSettings(["overnight": [key: value]], area: "overnight") }
     }
 
-    func runOvernight() {
+    func runOvernight(message: String = "Overnight run started. Jarvis is reading and preparing now.") {
         Task {
             do {
                 runCurrent = try await api.post("/api/overnight/run", timeout: 20)
                 errors["run"] = nil
-                flash("Overnight run started. Jarvis is reading and preparing now.", symbol: "moon.stars.fill")
+                flash(message, symbol: "moon.stars.fill")
                 await refreshStatus()
                 onStatusChange?()
             } catch {
@@ -727,25 +816,9 @@ final class AppModel {
         }
     }
 
-    /// Loads the synthetic demo persona and builds its knowledge base — what `jarvis demo` does,
-    /// but through the API so progress shows up live in the panel.
-    func runDemo() {
-        demoStarting = true
-        Task {
-            defer { demoStarting = false }
-            var sources: [String: Bool] = [:]
-            for k in (settings?.settings.sources ?? [:]).keys { sources[k] = false }
-            for k in ["mail", "messages", "notes", "calendar", "files", "screenshots"] { sources[k] = false }
-            sources["demo"] = true
-            guard await patchSettings(["sources": sources], area: "today") else { return }
-            do {
-                runCurrent = try await api.post("/api/overnight/run", timeout: 20)
-                flash("Building the demo. It takes about two minutes on this Mac.", symbol: "theatermasks.fill")
-                await refreshStatus()
-            } catch {
-                if let e = error as? APIError { errors["today"] = e.message }
-            }
-        }
+    /// First run on the user's own Mac: read every enabled source now (the setup checklist's button).
+    func readMyMac() {
+        runOvernight(message: "Jarvis is reading your Mac now. You can keep working.")
     }
 
     // MARK: - Login item

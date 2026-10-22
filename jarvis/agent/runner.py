@@ -30,6 +30,12 @@ without a redirect can't be re-opened by URL.
 
 Everything the model needs for context (recent steps, the user's answers, saved notes) is read
 back from task_steps, so a replayed task continues with the same memory.
+
+Take Over (executor "screen", agent/screen.py) differs: only one runs at a time (TakeoverBusy), it
+can't be replayed after a restart (it is marked failed "Interrupted"), it has a time limit
+(settings.agent.takeover_max_minutes, not counting time spent waiting for you), and besides
+approval / question pauses it has a *human* pause: when you touch the mouse or keyboard it parks
+with pending.type="paused" until you Resume (approve) or Stop. Esc stops it at once.
 """
 from __future__ import annotations
 
@@ -45,12 +51,12 @@ from pathlib import Path
 
 from .. import config, db, models, store
 from . import policy, prompt, workflows
-from .executor import ActionError, Executor, ExecutorError, compact
+from .executor import ActionError, Executor, ExecutorError, FocusChanged, HumanOverride, StopRequested, compact
 
 log = logging.getLogger("jarvis.agent")
 
 FINAL = {"done", "failed", "cancelled", "rejected"}
-BOOKKEEPING = {"user_answer", "user_decision"}
+BOOKKEEPING = {"user_answer", "user_decision", "paused", "resumed"}
 REPORT_PENDING = {"review", "report"}   # expense_report awaiting the user's review (B uses "review")
 MAX_CONSECUTIVE_ERRORS = 4
 JSON_RETRIES = 2
@@ -70,6 +76,12 @@ class _Session:
         self.status: str | None = None
         self.thread: threading.Thread | None = None
         self.executor: Executor | None = None
+        self.kind = "web"
+        self.control = None                # Take Over: screen.TakeoverControl of the live executor
+
+
+class TakeoverBusy(RuntimeError):
+    """Another takeover is already in control of the Mac."""
 
 
 class _Stop(Exception):
@@ -134,6 +146,13 @@ def _executor_kind(task: dict) -> str:
 
 
 def _make_executor(task: dict) -> Executor:
+    if _executor_kind(task) == "screen":
+        from .screen import ScreenExecutor
+        p = task.get("params") or {}
+        tid = task["id"]
+        return ScreenExecutor(task_id=tid, only_app=p.get("app") or None,
+                              allow_keyboard=str(p.get("allow_keyboard", True)).lower() not in ("false", "0", "no"),
+                              decide=lambda ok: approve(tid, ok))
     if _executor_kind(task) == "desktop":
         from .desktop import DesktopExecutor
         return DesktopExecutor(task_id=task["id"], app=(task.get("params") or {}).get("app"))
@@ -243,6 +262,12 @@ def approve(task_id: int, approved: bool, note: str | None = None, resume: bool 
         return live.status or store.get_task(task_id)["status"]
     if t["status"] not in ("awaiting_approval", "approved"):
         return t["status"]
+    if _executor_kind(t) == "screen":
+        if not approved and (t.get("pending") or {}).get("type") != "paused":
+            return _reject(task_id, t.get("pending") if isinstance(t.get("pending"), dict) else {}, note)
+        return _set_status(task_id, "failed" if approved else "cancelled", pending=None,
+                           result="Interrupted: Jarvis restarted while this takeover was waiting for you. "
+                                  "Start it again." if approved else "Stopped by you.")
     pending = t.get("pending") if isinstance(t.get("pending"), dict) else {}
     if not approved:
         return _reject(task_id, pending, note)
@@ -272,15 +297,17 @@ def approve(task_id: int, approved: bool, note: str | None = None, resume: bool 
     return sess.status or store.get_task(task_id)["status"]
 
 
-def cancel(task_id: int) -> None:
+def cancel(task_id: int, result: str | None = None) -> None:
     with _lock:
         sess = _registry.get(task_id)
         if sess is not None:
             sess.cancel.set()
+            if sess.control is not None:
+                sess.control.stop(result or "Stopped by you.", notify=False)   # no further event is posted
         t = store.get_task(task_id)
         if t and t["status"] not in FINAL:
-            store.update_task(task_id, status="cancelled", result="Cancelled by you.")
-            _activity(task_id, f"Task #{task_id} cancelled")
+            store.update_task(task_id, status="cancelled", pending=None, result=result or "Cancelled by you.")
+            _activity(task_id, f"Task #{task_id} {'stopped' if result else 'cancelled'}" + (f": {result}" if result else ""))
     if sess is not None and sess.thread is not None and sess.thread is not threading.current_thread():
         sess.thread.join(timeout=3)
 
@@ -302,6 +329,68 @@ def running() -> list[int]:
         return sorted(_registry)
 
 
+# ---------------------------------------------------------------- Take Over
+
+def active_takeover() -> int | None:
+    """The task id of the takeover that is running or waiting for you, if any."""
+    with _lock:
+        for tid, s in _registry.items():
+            if s.kind == "screen":
+                return tid
+    return None
+
+
+def takeover_state() -> dict:
+    with _lock:
+        for tid, s in _registry.items():
+            if s.kind != "screen":
+                continue
+            ctl = s.control
+            mode = ctl.mode if ctl is not None else "starting"
+            return {"active": True, "task_id": tid, "step": (ctl.step if ctl is not None else "") or None,
+                    "paused": bool(ctl is not None and ctl.pause_reason) or s.status == "paused",
+                    "waiting": bool(s.waiting), "state": mode, "status": s.status,
+                    "reason": ctl.pause_reason if ctl is not None else None}
+    return {"active": False, "task_id": None, "step": None, "paused": False, "waiting": False, "state": None,
+            "status": None, "reason": None}
+
+
+def stop_takeover(reason: str = "Stopped by you.") -> int | None:
+    tid = active_takeover()
+    if tid is not None:
+        cancel(tid, result=reason)
+    return tid
+
+
+def pause_takeover(reason: str = "You paused Jarvis") -> int | None:
+    with _lock:
+        tid = active_takeover()
+        sess = _registry.get(tid) if tid is not None else None
+    if sess is None or sess.control is None:
+        return None
+    return tid if sess.control.request_pause(reason) else None
+
+
+def fail_interrupted_takeovers() -> int:
+    """At engine start: takeovers left running / waiting by a previous process can't be resumed."""
+    n = 0
+    live = set(running())
+    for t in store.tasks(["queued", "running", "approved", "awaiting_approval"], limit=500):
+        if t["id"] in live or _executor_kind(t) != "screen":
+            continue
+        store.update_task(t["id"], status="failed", pending=None,
+                          result="Interrupted: Jarvis restarted while it was in control. Start the takeover again.")
+        n += 1
+    return n
+
+
+def _takeover_minutes() -> float:
+    try:
+        return max(0.1, float(_agent_settings().get("takeover_max_minutes", 10)))
+    except (TypeError, ValueError):
+        return 10.0
+
+
 # ---------------------------------------------------------------- worker management
 
 def _launch(task_id: int, max_steps: int | None = None, decision: dict | None = None,
@@ -316,6 +405,15 @@ def _launch(task_id: int, max_steps: int | None = None, decision: dict | None = 
         status = t["status"]
         if status in FINAL:
             return None, status
+        kind = _executor_kind(t)
+        if kind == "screen":
+            if status in ("awaiting_approval", "approved"):
+                store.update_task(task_id, status="failed", pending=None,
+                                  result="Interrupted: this takeover can't be continued after a restart. Start it again.")
+                return None, "failed"
+            other = next((tid for tid, s in _registry.items() if s.kind == "screen"), None)
+            if other is not None:
+                raise TakeoverBusy(f"Jarvis is already in control of your Mac (task #{other}). Stop it first.")
         if status == "awaiting_approval" and not force:
             return None, status   # waits for approve()
         if status == "approved" and decision is None:
@@ -330,6 +428,7 @@ def _launch(task_id: int, max_steps: int | None = None, decision: dict | None = 
         store.update_task(task_id, status="running")
         sess = _Session(task_id)
         sess.status = "running"
+        sess.kind = kind
         _registry[task_id] = sess
         th = threading.Thread(target=_worker, args=(sess, max_steps, decision), daemon=True,
                               name=f"jarvis-task-{task_id}")
@@ -345,6 +444,8 @@ def _worker(sess: _Session, max_steps: int | None, decision: dict | None) -> Non
         status = _drive(sess, max_steps, decision)
     except _Stop as s:
         status = s.status
+    except StopRequested as e:
+        status = _stopped(tid, str(e))
     except models.ModelUnavailable as e:
         status = _set_status(tid, "failed", result=f"The agent's model isn't available: {e}")
     except ExecutorError as e:
@@ -377,7 +478,18 @@ def _worker(sess: _Session, max_steps: int | None, decision: dict | None) -> Non
         db.reset_thread_connection()
 
 
+def _stopped(task_id: int, reason: str | None) -> str:
+    with _lock:
+        t = store.get_task(task_id)
+        if t and t["status"] not in FINAL:
+            store.update_task(task_id, status="cancelled", pending=None, result=reason or "Stopped by you.")
+            _activity(task_id, f"Task #{task_id} stopped: {reason or 'by you'}")
+    return "cancelled"
+
+
 def _check_cancel(sess: _Session) -> None:
+    if sess.control is not None and sess.control.stop_reason:
+        raise _Stop(_stopped(sess.task_id, sess.control.stop_reason))
     if sess.cancel.is_set():
         raise _Stop("cancelled")
     if sess.stop.is_set():
@@ -411,6 +523,13 @@ class _Ctx:
         self.extra: str | None = None
         self.last_obs = ""
         self.elements: dict[int, dict] = {}
+        self.started = time.monotonic()
+        self.parked_total = 0.0
+        self.focus_changes = 0
+        self.max_seconds = _takeover_minutes() * 60 if self.kind == "screen" else None
+
+    def active_seconds(self) -> float:
+        return time.monotonic() - self.started - self.parked_total
 
     @property
     def ex(self) -> Executor:
@@ -423,6 +542,13 @@ def _drive(sess: _Session, max_steps: int | None, decision: dict | None) -> str:
     pending = task.get("pending") if isinstance(task.get("pending"), dict) else None
 
     sess.executor = _make_executor(task)
+    ctl = getattr(sess.executor, "control", None)
+    if ctl is not None:
+        sess.control = ctl
+        tid = c.tid
+        # Esc / Stop on the overlay: mark the task stopped right away (the worker may be waiting on the model)
+        ctl.on_stop = lambda reason: threading.Thread(target=_stop_from_overlay, args=(tid, reason), daemon=True,
+                                                      name=f"jarvis-stop-{tid}").start()
     start_url = workflows.start_url_for(task["kind"], c.params)
     resume_state = (pending or {}).get("resume") if decision else None
     if resume_state and resume_state.get("url"):
@@ -440,6 +566,17 @@ def _drive(sess: _Session, max_steps: int | None, decision: dict | None) -> str:
         if r is not None:
             return r
     return _loop(c)
+
+
+def _stop_from_overlay(task_id: int, reason: str) -> None:
+    try:
+        _stopped(task_id, reason)
+        with _lock:
+            sess = _registry.get(task_id)
+            if sess is not None:
+                sess.cancel.set()
+    finally:
+        db.reset_thread_connection()
 
 
 def _shot(c: _Ctx, n: int) -> str | None:
@@ -464,6 +601,18 @@ def _loop(c: _Ctx) -> str:
                                result=f"Stopped after {used} steps without finishing (the step limit is "
                                       f"{c.max_steps}).{where}")
 
+        if c.max_seconds is not None and c.active_seconds() >= c.max_seconds:
+            mins = c.max_seconds / 60
+            return _set_status(c.tid, "failed", pending=None,
+                               result=f"Stopped after {mins:g} minute{'s' if mins != 1 else ''} in control without "
+                                      f"finishing (the Take Over limit is {mins:g} min, Settings › agent).")
+        ctl = c.sess.control
+        if ctl is not None and ctl.pause_reason:
+            r = _human_pause(c, ctl.pause_reason)
+            if r is not None:
+                return r
+            continue
+
         try:
             obs, elements = c.ex.observe()
         except ActionError as e:
@@ -472,6 +621,8 @@ def _loop(c: _Ctx) -> str:
 
         thought, action, err = _decide(c, steps, obs, used + 1)
         _check_cancel(c.sess)
+        if ctl is not None and ctl.pause_reason:
+            continue          # you took over while the model was thinking: pause before anything happens
         if err:
             c.errors += 1
             store.add_task_step(c.tid, thought or None, action, f"Error: {err}", None)
@@ -486,7 +637,8 @@ def _loop(c: _Ctx) -> str:
 
 
 def _decide(c: _Ctx, steps: list[dict], obs: str, step_no: int) -> tuple[str, dict | None, str | None]:
-    msg = prompt.build_message(c.goal, c.profile, c.kb, steps, obs, step_no, c.max_steps, c.extra)
+    msg = prompt.build_message(c.goal, c.profile, c.kb, steps, obs, step_no, c.max_steps, c.extra,
+                               where="CURRENT SCREEN" if c.kind == "screen" else "CURRENT PAGE")
     c.extra = None
     messages = [{"role": "user", "content": msg}]
     last_err = None
@@ -505,7 +657,7 @@ def _decide(c: _Ctx, steps: list[dict], obs: str, step_no: int) -> tuple[str, di
             thought, action = prompt.parse_decision(out, c.kind)
         except prompt.InvalidAction as e:
             return "", {"type": "invalid", "raw": out if isinstance(out, (dict, list)) else str(out)[:300]}, str(e)
-        problem = prompt.validate(action, c.elements)
+        problem = prompt.validate(action, c.elements, c.kind)
         if problem:
             return thought, action, problem
         return thought, action, None
@@ -558,6 +710,17 @@ def _step(c: _Ctx, thought: str, action: dict, elements: dict, steps: list[dict]
         return _pause(c, n, thought, action, None, None, "question")
 
     el = _element_for(c, action)
+    if c.kind == "screen":
+        front = (getattr(c.ex, "observed", None) or {})
+        action = dict(action, app=front.get("app"))
+        if hasattr(c.ex, "set_step"):
+            c.ex.set_step(thought or prompt.describe_action(action))
+        if t == "type":
+            from .screen import secure_field_question
+            q = secure_field_question(action, el if el is not None else c.ex.focused())
+            if q:
+                return _pause(c, n, thought, {"type": "ask_user", "question": q, "app": front.get("app")}, None, None,
+                              "question")
     if t == "type":
         known = _known_text(c.goal, c.profile, c.kb, steps, c.last_obs, c.params)
         bad = prompt.invented_data(str(action.get("text") or ""), known, el)
@@ -571,6 +734,9 @@ def _step(c: _Ctx, thought: str, action: dict, elements: dict, steps: list[dict]
     reason = policy.needs_approval(action, el, executor=c.kind)
     if not reason and c.kind == "desktop" and t not in ("extract", "wait", "ask_user", "done", "fail"):
         reason = _sensitive_app_reason(c, steps)
+    if not reason and c.kind == "screen" and t not in ("extract", "wait", "ask_user", "done", "fail", "open_app",
+                                                       "switch_app"):
+        reason = _screen_app_reason(c, steps)
     if not reason and el and el.get("confirms") and t in ("click", "press"):
         reason = f"The page asks to confirm: “{el['confirms'][:160]}”"
     approved = False
@@ -591,6 +757,19 @@ def _step(c: _Ctx, thought: str, action: dict, elements: dict, steps: list[dict]
     try:
         note = c.ex.act(action, el, approved=approved)
         c.errors = 0
+        c.focus_changes = 0
+    except HumanOverride as e:
+        store.add_task_step(c.tid, thought, dict(action, interrupted=True),
+                            "Not finished: you took over the mouse/keyboard, so Jarvis stopped mid-step.", None)
+        return _human_pause(c, str(e))
+    except FocusChanged as e:
+        c.focus_changes += 1
+        store.add_task_step(c.tid, thought, action, str(e), None)
+        if c.focus_changes >= 6:
+            return _set_status(c.tid, "failed", pending=None,
+                               result="The front window kept changing under Jarvis, so it stopped. " + str(e))
+        c.extra = str(e)
+        return None
     except ActionError as e:
         c.errors += 1
         store.add_task_step(c.tid, thought, action, f"Error: {e}", _shot(c, n))
@@ -649,6 +828,22 @@ def _done_pushback(c: _Ctx, steps: list[dict], elements: dict) -> str | None:
                     "still on the page. If the form is complete, click it — Jarvis will ask the user for approval "
                     "before anything is sent. (If the goal really is complete, reply done again.)")
     return None
+
+
+def _screen_app_reason(c: _Ctx, steps: list[dict]) -> str | None:
+    """Take Over: Jarvis itself / password managers / Privacy & Security → every action; Terminal,
+    System Settings... → the first action in that app (until you approved one there)."""
+    front = getattr(c.ex, "observed", None) or {}
+    info = policy.app_reason(front.get("app"), front.get("bundle_id"), front.get("window_title"))
+    if not info:
+        return None
+    if info["every"]:
+        return info["reason"]
+    for s in steps:
+        a = s.get("action") if isinstance(s.get("action"), dict) else {}
+        if a.get("approved") and policy._norm_app(a.get("app")) == policy._norm_app(front.get("app")):
+            return None
+    return info["reason"]
 
 
 def _sensitive_app_reason(c: _Ctx, steps: list[dict]) -> str | None:
@@ -729,13 +924,43 @@ def _pause(c: _Ctx, n: int, thought: str, action: dict, el: dict | None, reason:
         desc = c.ex.descriptor_for(el) if (el and hasattr(c.ex, "descriptor_for")) else None
         pending = {"type": "action", "action": action, "element": compact(el), "descriptor": desc,
                    "reason": reason, "screenshot": shot, "url": url, "title": title, "resume": resume,
-                   "summary": f"{prompt.describe_action(action)} on “{(el or {}).get('name') or ''}”".strip()}
+                   "summary": (_summary(action, el) if c.kind == "screen" else
+                               f"{prompt.describe_action(action)} on “{(el or {}).get('name') or ''}”".strip())}
         obs = f"Waiting for your approval: {reason}"
+    if c.kind == "screen":
+        front = getattr(c.ex, "observed", None) or {}
+        pending["app"] = front.get("app")
+        pending["title"] = pending.get("title") or front.get("window_title")
     store.add_task_step(c.tid, thought, dict(action, approval="requested") if kind == "action" else action, obs, shot)
     st = _set_status(c.tid, "awaiting_approval", pending=pending)
     if st == "cancelled":
         return "cancelled"
     _activity(c.tid, f"Task #{c.tid} is waiting for you: {reason or pending.get('question')}")
+    return _park(c, pending)
+
+
+def _summary(action: dict, el: dict | None) -> str:
+    name = (el or {}).get("name") or ""
+    t = action.get("type")
+    if t == "press":
+        return f"Press {action.get('key')}" + (f" in {action['app']}" if action.get("app") else "")
+    if t == "click" and name:
+        return f"Click “{name[:60]}”" + (f" in {action['app']}" if action.get("app") else "")
+    return f"{prompt.describe_action(action)} on “{name}”".strip() if name else prompt.describe_action(action)
+
+
+def _human_pause(c: _Ctx, reason: str) -> str | None:
+    """Take Over: you touched the mouse / keyboard (or pressed Pause). Park until Resume or Stop."""
+    n = _next_n(c.tid)
+    shot = _shot(c, n)
+    front = getattr(c.ex, "observed", None) or {}
+    pending = {"type": "paused", "reason": reason, "screenshot": shot, "app": front.get("app"),
+               "title": front.get("window_title"), "summary": "Paused — Resume when you're ready"}
+    store.add_task_step(c.tid, None, {"type": "paused", "by": "user"}, reason, shot)
+    st = _set_status(c.tid, "awaiting_approval", pending=pending)
+    if st == "cancelled":
+        return "cancelled"
+    _activity(c.tid, f"Takeover #{c.tid} paused: {reason}")
     return _park(c, pending)
 
 
@@ -746,12 +971,25 @@ def _park(c: _Ctx, pending: dict) -> str | None:
         sess.status = "awaiting_approval"
         sess.waiting = True
         sess.settled.set()
-    deadline = time.monotonic() + _park_seconds()
+    screen = c.kind == "screen"
+    if screen and hasattr(c.ex, "on_park"):
+        try:
+            c.ex.on_park(pending)
+        except Exception:  # noqa: BLE001
+            log.exception("on_park failed")
+    parked_at = time.monotonic()
+    wait_s = min(_park_seconds(), 15 * 60) if screen else _park_seconds()
+    deadline = parked_at + wait_s
     decision = None
     while decision is None:
+        if sess.control is not None and sess.control.stop_reason:
+            raise _Stop(_stopped(c.tid, sess.control.stop_reason))
         if sess.cancel.is_set():
             raise _Stop("cancelled")
         if sess.stop.is_set():
+            if screen:
+                raise _Stop(_set_status(c.tid, "failed", pending=None,
+                                        result="Interrupted: Jarvis shut down while this takeover was waiting for you."))
             raise _Stop("awaiting_approval")   # resumes by replay on approve()
         try:
             decision = sess.inbox.get(timeout=0.25)
@@ -762,25 +1000,40 @@ def _park(c: _Ctx, pending: dict) -> str | None:
                         decision = sess.inbox.get_nowait()
                     except queue.Empty:
                         sess.waiting = False
+                        if screen:
+                            raise _Stop(_set_status(
+                                c.tid, "failed", pending=None,
+                                result=f"Stopped: Jarvis waited {wait_s / 60:g} minutes for you and gave your Mac back."))
                         if _registry.get(sess.task_id) is sess:
                             del _registry[sess.task_id]
                         log.info("task %s parked too long; closing its browser (approve() will replay)", c.tid)
                         raise _Stop("awaiting_approval")
+    c.parked_total += time.monotonic() - parked_at
     if decision.get("shutdown"):
+        if screen:
+            raise _Stop(_set_status(c.tid, "failed", pending=None,
+                                    result="Interrupted: Jarvis shut down while this takeover was waiting for you."))
         raise _Stop("awaiting_approval")
     with _lock:
         sess.status = "running"
     if not decision.get("approved"):
         raise _Stop(_reject(c.tid, pending, decision.get("note")))
-    if not decision.get("resume", True):
+    if not decision.get("resume", True) and not screen:
         _set_status(c.tid, "approved", pending=dict(pending, approved=True, note=decision.get("note")))
         raise _Stop("approved")
     _set_status(c.tid, "running")
+    if screen and hasattr(c.ex, "on_resume"):
+        c.ex.on_resume(pending)
+        _check_cancel(sess)
     return _apply_decision(c, pending, decision, live=True)
 
 
 def _reject(task_id: int, pending: dict | None, note: str | None) -> str:
     pending = pending or {}
+    if pending.get("type") == "paused":
+        store.add_task_step(task_id, None, {"type": "user_decision", "approved": False, "of": "pause"},
+                            "You stopped the takeover.", None)
+        return _stopped(task_id, "Stopped by you.")
     what = pending.get("summary") or pending.get("question") or pending.get("reason") or "the pending step"
     store.add_task_step(task_id, None, {"type": "user_decision", "approved": False, "note": note},
                         "You rejected: " + what + (f" — “{note}”" if note else ""), None)
@@ -795,6 +1048,13 @@ def _apply_decision(c: _Ctx, pending: dict, decision: dict, live: bool) -> str |
     """Perform the approved pending step (or record the answer). None = continue the loop."""
     note = decision.get("note")
     n = _next_n(c.tid)
+    if pending.get("type") == "paused":
+        store.add_task_step(c.tid, "You resumed.", {"type": "resumed"},
+                            "You resumed. Jarvis looks at the screen again.", None)
+        _set_status(c.tid, "running", pending=None)
+        c.extra = ("The user paused you and then resumed. The screen may have changed: look at the CURRENT SCREEN "
+                   "before acting.")
+        return None
     if pending.get("type") == "question":
         answer = (note or "").strip() or "(the user approved without an answer — continue with what you have)"
         store.add_task_step(c.tid, "The user answered.", {"type": "user_answer", "text": answer}, answer, None)
@@ -832,6 +1092,11 @@ def _apply_decision(c: _Ctx, pending: dict, decision: dict, live: bool) -> str |
         el = c.ex.focused()
     try:
         result = c.ex.act(action, el, approved=True)
+    except HumanOverride as e:
+        store.add_task_step(c.tid, "Approved by you.", dict(action, approved=True, interrupted=True),
+                            "Not done: you took over the mouse/keyboard before Jarvis could do it.", None)
+        _set_status(c.tid, "running", pending=None)
+        return _human_pause(c, str(e))
     except ActionError as e:
         store.add_task_step(c.tid, "Approved by you.", dict(action, approved=True), f"Error: {e}", _shot(c, n))
         _set_status(c.tid, "running", pending=None)

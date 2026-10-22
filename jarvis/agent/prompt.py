@@ -18,6 +18,8 @@ WEB_ACTIONS = {"goto", "click", "type", "select", "check", "scroll", "press", "w
                "done", "fail", "hover"}
 DESKTOP_ACTIONS = {"open_app", "click", "type", "select", "check", "press", "scroll", "wait", "extract", "ask_user",
                    "done", "fail", "focus"}
+SCREEN_ACTIONS = {"click", "type", "press", "scroll", "open_app", "switch_app", "wait", "extract", "ask_user", "done",
+                  "fail"}
 NEEDS_REF = {"click", "type", "select", "check", "hover", "focus"}
 
 ALIASES = {
@@ -28,6 +30,8 @@ ALIASES = {
     "ask": "ask_user", "question": "ask_user", "ask_human": "ask_user", "note": "extract", "remember": "extract",
     "save": "extract", "key": "press", "keypress": "press", "press_key": "press", "hit": "press", "sleep": "wait",
     "launch": "open_app", "launch_app": "open_app", "press_button": "click", "tap": "click",
+    "switch": "switch_app", "switch_to": "switch_app", "switch_to_app": "switch_app", "focus_app": "switch_app",
+    "activate_app": "switch_app", "left_click": "click", "mouse_click": "click",
 }
 
 
@@ -94,7 +98,38 @@ Example reply:
 {"thought": "The note body field [2] is empty, so I type the text.", "action": {"type": "type", "ref": 2, "text": "Groceries: milk, eggs"}}"""
 
 
+SYSTEM_SCREEN = """You are Jarvis in Take Over mode: you operate the user's real Mac — the real mouse and keyboard, in any app — while the user watches. One action per turn.
+Reply with exactly one JSON object and nothing else:
+{"thought": "<a few words announcing this step to the user, e.g. Clicking 7 in Calculator>", "action": {"type": "<action type>", ...}}
+
+Action types:
+  {"type": "click", "ref": 4}                     click element [4] with the mouse
+  {"type": "type", "ref": 2, "text": "..."}       click field [2], then type the text (ref optional: types where the text cursor is)
+  {"type": "press", "key": "cmd+n"}               a key or shortcut; Return/Enter is its own press
+  {"type": "scroll", "direction": "down"}         down | up (ref optional: scrolls over element [ref])
+  {"type": "switch_app", "app": "Safari"}         bring a running app to the front
+  {"type": "open_app", "app": "Calculator"}       open an app
+  {"type": "wait", "seconds": 1}
+  {"type": "extract", "note": "..."}              save a fact for later
+  {"type": "ask_user", "question": "..."}         ask the user (pauses)
+  {"type": "done", "summary": "..."}              the goal is reached; say what you did / the result
+  {"type": "fail", "reason": "..."}
+
+Rules:
+1. "ref" is the integer in [brackets] in the ELEMENTS list of the FRONT WINDOW. Only use refs from that list. Elements belong to the front app; to use another app, switch_app or open_app first.
+2. Exactly one action per turn; then you see the screen again. Never type a whole calculation or several steps at once.
+3. Never type passwords. If a password or code is needed, use ask_user.
+4. Personal details must come from the USER PROFILE, GOAL, KNOWLEDGE or USER ANSWERS. Never make them up.
+5. Buttons or keys that send, pay, buy, delete, quit, close or confirm are SAFE to use: Jarvis asks the user for approval first. When only that step is left, do it.
+6. Check RECENT STEPS and WINDOW TEXT: don't repeat a click that already worked. As soon as the window shows the goal is reached, use done.
+
+Example reply:
+{"thought": "Clicking 7 in Calculator", "action": {"type": "click", "ref": 7}}"""
+
+
 def system_prompt(kind: str) -> str:
+    if kind == "screen":
+        return SYSTEM_SCREEN
     return SYSTEM_DESKTOP if kind == "desktop" else SYSTEM_WEB
 
 
@@ -125,6 +160,12 @@ def describe_action(a: dict | None) -> str:
         return "user answered"
     if t == "user_decision":
         return "user " + ("approved" if a.get("approved") else "rejected")
+    if t in ("open_app", "switch_app"):
+        return f"{t} {a.get('app')}"
+    if t == "paused":
+        return "paused by the user"
+    if t == "resumed":
+        return "user resumed"
     return f"{t}{ref}"
 
 
@@ -157,7 +198,7 @@ def notes_from(steps: list[dict]) -> list[str]:
 
 
 def build_message(goal: str, profile: dict, kb: list[str], steps: list[dict], observation: str, step_no: int,
-                  max_steps: int, extra: str | None = None) -> str:
+                  max_steps: int, extra: str | None = None, where: str = "CURRENT PAGE") -> str:
     today = datetime.fromtimestamp(config.now()).strftime("%A %Y-%m-%d")
     parts = [f"GOAL: {goal}", f"TODAY: {today}"]
     if profile:
@@ -176,7 +217,7 @@ def build_message(goal: str, profile: dict, kb: list[str], steps: list[dict], ob
     parts.append("RECENT STEPS (oldest first):\n" + ("\n".join(hist) if hist else "(none yet — this is the first step)"))
     if extra:
         parts.append("NOTE FROM JARVIS: " + extra)
-    parts.append(f"CURRENT PAGE (step {step_no} of at most {max_steps}):\n{observation}")
+    parts.append(f"{where} (step {step_no} of at most {max_steps}):\n{observation}")
     parts.append('Reply with one JSON object: {"thought": "...", "action": {"type": "...", ...}}')
     return "\n\n".join(parts)
 
@@ -196,7 +237,7 @@ def _to_ref(v):
 
 def parse_decision(out, kind: str = "web") -> tuple[str, dict]:
     """Normalise the model's JSON into (thought, action). Raises InvalidAction."""
-    known = DESKTOP_ACTIONS if kind == "desktop" else WEB_ACTIONS
+    known = SCREEN_ACTIONS if kind == "screen" else DESKTOP_ACTIONS if kind == "desktop" else WEB_ACTIONS
     if isinstance(out, list):
         out = next((x for x in out if isinstance(x, dict)), None)
     if not isinstance(out, dict):
@@ -260,8 +301,8 @@ def parse_decision(out, kind: str = "web") -> tuple[str, dict]:
         a["note"] = a.pop("text", None) or a.pop("value", None) or thought
     if t == "press" and not a.get("key"):
         a["key"] = a.pop("keys", None) or a.pop("text", None)
-    if t == "open_app" and not a.get("app"):
-        a["app"] = a.pop("name", None) or a.pop("text", None)
+    if t in ("open_app", "switch_app") and not a.get("app"):
+        a["app"] = a.pop("name", None) or a.pop("text", None) or a.pop("application", None)
     if t == "check" and "checked" in a and not isinstance(a["checked"], bool):
         a["checked"] = str(a["checked"]).strip().lower() not in ("false", "0", "no", "off", "")
     if t == "check" and "checked" not in a:
@@ -272,11 +313,13 @@ def parse_decision(out, kind: str = "web") -> tuple[str, dict]:
     return thought, a
 
 
-def validate(action: dict, elements: dict[int, dict]) -> str | None:
+def validate(action: dict, elements: dict[int, dict], kind: str = "web") -> str | None:
     """Problems that should be fed back to the model instead of executed."""
     t = action["type"]
     ref = action.get("ref")
-    if t in NEEDS_REF or (t == "press" and ref is not None) or (t == "scroll" and ref is not None):
+    if kind == "screen" and t == "type" and ref is None:
+        pass  # Take Over may type where the text cursor already is
+    elif t in NEEDS_REF or (t == "press" and ref is not None) or (t == "scroll" and ref is not None):
         if ref is None:
             return f'{t} needs "ref": the [number] of an element from the ELEMENTS list.'
         if ref not in elements:
@@ -304,8 +347,8 @@ def validate(action: dict, elements: dict[int, dict]) -> str | None:
         return 'press needs "key", e.g. "Enter".'
     if t == "ask_user" and not str(action.get("question") or "").strip():
         return 'ask_user needs "question".'
-    if t == "open_app" and not action.get("app"):
-        return 'open_app needs "app".'
+    if t in ("open_app", "switch_app") and not str(action.get("app") or "").strip():
+        return f'{t} needs "app", e.g. "Safari".'
     return None
 
 

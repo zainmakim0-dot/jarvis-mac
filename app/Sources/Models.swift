@@ -63,6 +63,18 @@ struct Permission: Codable, Hashable, Sendable, Identifiable {
     var id: String { key }
 }
 
+/// What Take Over is doing right now (`/api/status` → takeover).
+struct TakeoverState: Codable, Hashable, Sendable {
+    var active: Bool?
+    var task_id: Int?
+    var step: String?
+    var paused: Bool?
+    var waiting: Bool?
+    var state: String?
+    var status: String?
+    var reason: String?
+}
+
 struct Status: Codable, Hashable, Sendable {
     var now: Double?
     var home: String?
@@ -73,6 +85,7 @@ struct Status: Codable, Hashable, Sendable {
     var overnight: OvernightSettings?
     var paused: Bool?
     var name: String?
+    var takeover: TakeoverState?
     // full=true only
     var sources: [SourceRow]?
     var models: [String: ModelStatus]?
@@ -162,6 +175,7 @@ struct Pending: Codable, Hashable, Sendable {
     var title: String?
     var report_path: String?
     var report_url: String?
+    var app: String?
 }
 
 struct Step: Codable, Hashable, Sendable, Identifiable {

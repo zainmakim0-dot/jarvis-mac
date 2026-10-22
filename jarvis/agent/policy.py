@@ -19,6 +19,12 @@ Rules (deliberately conservative, cheap and explainable):
   as clicking that form's submit button.
 - goto(url) to a URL that looks consequential by the same URL rules.
 - Desktop (native app) elements: any Return/Enter press, with or without modifiers, needs approval.
+- Mac apps (desktop + Take Over): shortcuts that quit, close, trash or log out (⌘Q, ⌘W, ⌘⌫, ⌥⌘Esc,
+  ⇧⌘Q...), a window's close button, and buttons / menu items such as "Don't Save", "Quit",
+  "Move to Trash", "Erase", "Allow" need approval.
+- Take Over apps (app_reason): Jarvis itself, password managers / Keychain Access and System
+  Settings › Privacy & Security need approval for every action; apps that can run commands or
+  change the system (Terminal, Script Editor, System Settings...) for their first action.
 
 `element` is the observation dict for the target (web: role, name, type, value, href, submit,
 form={method, action, submit_name}; desktop: role, name, value). It may be None.
@@ -98,7 +104,60 @@ def normalize_key(key) -> str:
 def is_known_key(base: str) -> bool:
     return bool(base) and (base in set(_KEY_NAMES.values()) or len(base) == 1 or bool(re.fullmatch(r"F\d{1,2}", base)))
 NEVER = {"type", "set_value", "select", "check", "scroll", "wait", "extract", "ask_user", "done", "fail", "hover",
-         "focus", "activate", "open_app"}
+         "focus", "activate", "open_app", "switch_app"}
+
+# Mac apps: labels that discard, destroy, quit or grant something (judged on top of approval_keywords).
+MAC_KEYWORDS = ("don't save", "dont save", "do not save", "discard", "quit", "close", "move to trash", "empty trash",
+                "erase", "log out", "shut down", "restart", "uninstall", "revert", "replace", "overwrite",
+                "remove", "allow", "always allow", "install", "force quit", "unlock")
+# ⌘-shortcuts (base keys) that quit, close or trash: ⌘Q, ⌘W, ⌘⌫ (move to trash), ⌘⌦
+MAC_DANGEROUS_BASES = {"q", "w", "Backspace", "Delete"}
+CLOSE_SUBROLES = {"AXCloseButton"}
+
+
+def mac_keyword_hit(text: str) -> str | None:
+    t = " ".join((text or "").lower().replace("\u2019", "'").replace("_", " ").split())
+    if not t:
+        return None
+    for kw in MAC_KEYWORDS:
+        if re.search(r"(?<![a-z0-9])" + re.escape(kw) + r"(?![a-z0-9])", t):
+            return kw
+    return None
+
+
+# ---------------------------------------------------------------- Take Over: which apps are sensitive
+
+JARVIS_APPS = {"jarvis", "local.jarvis"}
+PASSWORD_APPS = {"1password", "1password 7", "1password 8", "com.1password.1password", "com.agilebits.onepassword7",
+                 "bitwarden", "com.bitwarden.desktop", "lastpass", "com.lastpass.lastpassmacdesktop", "dashlane",
+                 "keepassxc", "org.keepassxc.keepassxc", "keeper password manager", "keeper", "enpass", "proton pass",
+                 "passwords", "com.apple.passwords", "keychain access", "com.apple.keychainaccess"}
+SETTINGS_APPS = {"system settings", "system preferences", "com.apple.systempreferences", "com.apple.settings"}
+PRIVACY_TITLES = re.compile(r"privacy|security|passwords|login items|users & groups|touch id", re.I)
+
+
+def _norm_app(name: str | None) -> str:
+    n = " ".join(str(name or "").strip().lower().split()).removesuffix(".app")
+    return n.rsplit("/", 1)[-1]
+
+
+def app_reason(app: str | None, bundle_id: str | None = None, window_title: str | None = None) -> dict | None:
+    """Take Over: {"reason", "every": bool} when acting in this app needs approval (every action, or
+    only the first one), else None."""
+    names = {_norm_app(app), _norm_app(bundle_id)} - {""}
+    label = app or bundle_id or "this app"
+    if names & JARVIS_APPS:
+        return {"every": True, "reason": "This is Jarvis itself; Jarvis asks before it touches its own controls"}
+    if names & PASSWORD_APPS:
+        return {"every": True, "reason": f"{label} holds your passwords, so Jarvis asks before every action there"}
+    if names & SETTINGS_APPS and PRIVACY_TITLES.search(window_title or ""):
+        return {"every": True, "reason": "This is System Settings › Privacy & Security, so Jarvis asks before "
+                                         "every action there"}
+    from .desktop import is_sensitive_app
+    if any(is_sensitive_app(n) for n in names):
+        return {"every": False, "reason": f"{label} can run commands or change system settings, so Jarvis asks "
+                                          "before its first action there"}
+    return None
 
 
 def _keywords() -> list[str]:
@@ -214,7 +273,7 @@ def _form_reason(form: dict | None, label: str, who: str) -> str | None:
 
 def is_desktop(element: dict | None, executor: str | None = None) -> bool:
     el = element or {}
-    return executor == "desktop" or bool(el.get("ax_role")) or str(el.get("tag") or "").startswith("AX")
+    return executor in ("desktop", "screen") or bool(el.get("ax_role")) or str(el.get("tag") or "").startswith("AX")
 
 
 def needs_approval(action: dict, element: dict | None, executor: str | None = None) -> str | None:
@@ -247,6 +306,13 @@ def needs_approval(action: dict, element: dict | None, executor: str | None = No
         kw = keyword_hit(label)
         if kw:
             return f"Clicking {_quote(el)} looks consequential (matches “{kw}”)"
+        if is_desktop(el, executor):
+            if el.get("subrole") in CLOSE_SUBROLES:
+                return "Closing a window can discard unsaved changes"
+            mk = mac_keyword_hit(" / ".join(str(x) for x in (label, el.get("description"), el.get("value") or "")
+                                            if x))
+            if mk:
+                return f"Clicking {_quote(el)} may quit, close, discard or grant something (matches “{mk}”)"
         if el.get("submit"):
             r = _form_reason(el.get("form"), label, f"Clicking {_quote(el)}")
             if r:
@@ -264,6 +330,13 @@ def needs_approval(action: dict, element: dict | None, executor: str | None = No
         if is_desktop(element, executor) and base in ("Enter", "NumpadEnter"):
             # in native apps Return sends (Messages, Mail), runs (Terminal) or confirms dialogs
             return f"Pressing {norm} in a Mac app can send, run or confirm something"
+        if is_desktop(element, executor):
+            low = base if base in ("Backspace", "Delete") else base.lower()
+            if "Meta" in mods and low in MAC_DANGEROUS_BASES:
+                what = {"q": "quits the app", "w": "closes the window"}.get(low, "moves things to the Trash")
+                return f"The shortcut {norm} {what} (unsaved changes could be lost)"
+            if "Meta" in mods and "Alt" in mods and base == "Escape":
+                return f"The shortcut {norm} opens Force Quit"
         if not element and base in ACTIVATE_BASES and not is_desktop(element, executor):
             # we can't tell what has focus (e.g. a control inside a cross-origin frame): it could be a
             # Pay button or a form's submit, so ask

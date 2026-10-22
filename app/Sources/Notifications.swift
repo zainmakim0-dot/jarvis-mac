@@ -41,9 +41,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             switch p?.type {
             case "question": body = p?.question ?? "Jarvis has a question for you."
             case "review", "report": body = p?.reason ?? "Review it before it's submitted."
+            case "paused": body = (p?.reason ?? "Jarvis paused.") + " Resume or stop it in Jarvis › Tasks."
             default: body = p?.reason ?? p?.summary ?? "Jarvis is waiting for your OK."
             }
-            post(id: "approval-\(t.id)", title: p?.type == "question" ? "Jarvis has a question" : "Jarvis needs your approval",
+            post(id: "approval-\(t.id)", title: p?.type == "question" ? "Jarvis has a question"
+                    : p?.type == "paused" ? "Jarvis paused" : "Jarvis needs your approval",
                  subtitle: t.title, body: body, section: .tasks)
         }
     }

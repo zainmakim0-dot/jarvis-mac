@@ -72,6 +72,19 @@ WORKFLOWS: dict[str, dict] = {
                  "Jarvis will ask the user for approval first."),
         "executor": "desktop",
     },
+    "takeover": {
+        "title": "Take over my Mac",
+        "description": "Jarvis drives your real mouse and keyboard in any app while you watch. Press esc to stop; "
+                       "it asks before anything that sends, pays or deletes.",
+        "params": ["goal"],
+        "goal": ("{goal} You are controlling the user's real Mac: the real mouse pointer and keyboard, in whatever "
+                 "app is in front, while the user watches. Work one small step at a time and announce each step "
+                 "in a few words in your thought (it is shown on screen). Stay on the task: don't open, close or "
+                 "change anything the goal doesn't need. Sending, paying, buying, deleting, quitting or confirming "
+                 "is the user's call — when such a step is next, do it and Jarvis asks the user for approval "
+                 "first. When the goal is reached, reply done with the result."),
+        "executor": "screen",
+    },
 }
 
 
@@ -114,6 +127,9 @@ def title_for(kind: str, params: dict) -> str:
     if kind == "desktop":
         g = (p.get("goal") or "").strip()
         return f"{p.get('app') or 'Mac app'}: {g[:60]}" if g else f"Use {p.get('app') or 'a Mac app'}"
+    if kind == "takeover":
+        g = " ".join(str(p.get("goal") or "").split())
+        return f"Take over: {g[:70]}{'…' if len(g) > 70 else ''}"
     g = (p.get("goal") or "").strip()
     return g[:80] or WORKFLOWS.get(kind, {}).get("title", kind)
 
@@ -126,6 +142,13 @@ def create_workflow_task(kind: str, params: dict, card_id: int | None = None, st
         raise ValueError("custom tasks need a goal")
     if kind == "desktop" and not (params.get("app") and params.get("goal")):
         raise ValueError("desktop tasks need an app and a goal")
+    if kind == "takeover":
+        goal = " ".join(str(params.get("goal") or "").split())
+        if not goal:
+            raise ValueError("tell Jarvis what to do on your Mac")
+        if len(goal) > 1000:
+            raise ValueError("that goal is too long (1,000 characters at most)")
+        params["goal"] = goal
     tid = store.create_task(kind, title_for(kind, params), params, status=status, card_id=card_id)
     store.log_activity("task", f"Task #{tid} created: {title_for(kind, params)}", {"task_id": tid, "kind": kind})
     return tid

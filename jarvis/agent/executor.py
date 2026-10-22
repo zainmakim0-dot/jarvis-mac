@@ -32,6 +32,20 @@ class ActionError(RuntimeError):
     """One action failed; the message is fed back to the model as the next observation."""
 
 
+class FocusChanged(ActionError):
+    """Take Over: the front app/window isn't the one the model looked at, so nothing was done.
+    The runner re-observes instead of counting it as the model's mistake."""
+
+
+class HumanOverride(Exception):
+    """Take Over: the person touched the mouse/keyboard (or asked to pause) mid-action. The action
+    was abandoned before any further event was posted; the runner pauses the task."""
+
+
+class StopRequested(Exception):
+    """Take Over: the person pressed Esc / Stop. Nothing more may happen; the task ends cancelled."""
+
+
 class Executor:
     kind = "base"
 

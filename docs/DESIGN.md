@@ -207,6 +207,30 @@ def needs_approval(action, element) -> str | None   # reason, using settings.age
   frontmost/target app's AX tree into numbered elements, `AXPress`, set `AXValue`, keyboard
   via `CGEventPostToPid` (does not move your cursor). A transparent click-through overlay
   window draws the virtual cursor. Needs Accessibility permission; reports cleanly if missing.
+- **Take Over** (`agent/screen.py`, workflow `takeover`, executor `"screen"`): operates the whole
+  Mac with the *real* pointer and keyboard. observe() = frontmost app + focused window AX elements
+  (with on-screen centres), its menu bar / open menu, other running apps (Chromium/Electron get
+  `AXManualAccessibility`/`AXEnhancedUserInterface`). act(): click = glide the cursor (~250 ms of
+  mouse-moved events) and click; type = click to focus then key events with the text attached;
+  press; scroll; switch_app / open_app; every posted event is tagged with `SYNTHETIC_TAG` in
+  `kCGEventSourceUserData`. **Focus guard**: before each event the front pid/window must still be the
+  observed one (and the spot under the cursor must belong to it), else `FocusChanged` → re-observe.
+  **Human override**: a listen-only `CGEventTap` on the main run loop; Esc (keycode 53, no modifiers)
+  → `StopRequested` / status `cancelled` "Stopped — you pressed Esc"; untagged mouse / key / scroll
+  input while acting → `HumanOverride` → pending `{type: "paused"}` with Resume (approve or
+  `POST /api/tasks/{id}/resume`) / Stop. Pure classifiers: `classify_event`, `OverrideClassifier`.
+  **Overlay** (main thread, click-through, all screens and Spaces): glowing violet border, status
+  pill under the menu bar, the violet virtual cursor, a 3 s countdown; approvals show Approve /
+  Reject buttons in a non-activating panel (never keyboard shortcuts). Never types into
+  `AXSecureTextField` (the runner turns it into a question). One takeover at a time
+  (`runner.TakeoverBusy`), never replayed after a restart (failed "Interrupted"), time limit
+  `agent.takeover_max_minutes` (excluding time spent waiting for you). Policy: Return, ⌘Q/⌘W/⌘⌫,
+  window close buttons, "Don't Save"/Quit/Move to Trash/Allow…; `policy.app_reason`: Jarvis,
+  password managers, System Settings › Privacy & Security → every action; Terminal-like apps → first
+  action. Runs only inside the engine (`screen.host_ready()`); `jarvis takeover` posts to its API.
+  API: `POST /api/takeover {goal, app?, allow_keyboard?}`, `POST /api/takeover/stop`,
+  `POST /api/takeover/pause`, `GET /api/takeover`, `/api/status` → `takeover: {active, task_id,
+  step, paused, waiting, state}`.
 - **Approval**: before a consequential action (policy) the runner screenshots, sets
   `status=awaiting_approval`, `pending={action, element, reason, screenshot}`, and stops.
   `approve(..., True)` performs that exact action and continues; reject → `rejected`.

@@ -29,6 +29,8 @@ if [ ! -f build/AppIcon.icns ] || [ icon.swift -nt build/AppIcon.icns ]; then
     iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns
 fi
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+# Unlink first: a running Jarvis keeps its own copy (overwriting a running signed binary in place can crash it).
+rm -f "$APP/Contents/MacOS/Jarvis"
 cp build/Jarvis "$APP/Contents/MacOS/Jarvis"
 cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 rm -rf "$APP/Contents/Resources/Samples"

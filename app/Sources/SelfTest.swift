@@ -23,8 +23,9 @@ enum SelfTest {
             return false
         }
 
-        await check("GET /api/status?full=false", Status.self, api) { s in
-            "counts ok, \(s.counts?.items ?? 0) items, \(s.counts?.approvals ?? 0) approvals"
+        let quick: Status? = await check("GET /api/status?full=false", Status.self, api) { s in
+            "counts ok, \(s.counts?.items ?? 0) items, \(s.counts?.approvals ?? 0) approvals, "
+                + "take over \(s.takeover.map { ($0.active ?? false) ? "active" : "idle" } ?? "MISSING")"
         }
         await check("GET /api/status", Status.self, api) { s in
             "\(s.sources?.count ?? 0) sources, \(s.models?.count ?? 0) models, \(s.permissions?.count ?? 0) permissions"
@@ -72,6 +73,18 @@ enum SelfTest {
         }
         await expectError("PATCH /api/settings (invalid) → 400", status: 400, api) {
             try await api.patch("/api/settings", ["nope": true], as: Ignored.self)
+        }
+        await check("GET /api/takeover", TakeoverState.self, api) { t in
+            (t.active ?? false) ? "in control (task #\(t.task_id ?? 0))" : "idle"
+        }
+        // Only the refusal paths: never starts (or, while one is running, stops) a takeover.
+        await expectError("POST /api/takeover (no goal) → 400", status: 400, api) {
+            try await api.post("/api/takeover", ["goal": ""], as: Ignored.self)
+        }
+        if quick?.takeover?.active != true {
+            await expectError("POST /api/takeover/stop (none running) → 409", status: 409, api) {
+                try await api.post("/api/takeover/stop", as: Ignored.self)
+            }
         }
         await guardCheck(api)
 

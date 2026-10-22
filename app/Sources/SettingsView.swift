@@ -93,7 +93,8 @@ struct SourcesSection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let rows = model.fullStatus?.sources ?? []
+        // The synthetic demo source is for development only: listed just when it is switched on.
+        let rows = (model.fullStatus?.sources ?? []).filter { $0.name != "demo" || ($0.enabled ?? false) }
         SettingsGroup(title: "Knowledge sources",
                       footer: "Sources are read-only. Jarvis never changes your mail, messages, notes or files.") {
             if rows.isEmpty {

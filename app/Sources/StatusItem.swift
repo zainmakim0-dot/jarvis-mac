@@ -6,11 +6,12 @@ enum Glyph {
     /// - Parameters:
     ///   - rays: 0…1, how far the rays reach (animated while Jarvis is working).
     ///   - dot: a small badge dot (something needs you, used with no count).
-    static func image(rays: CGFloat = 1, size: CGFloat = 18) -> NSImage {
+    ///   - tint: draw in this colour instead of as a template (Take Over: "Jarvis is in control").
+    static func image(rays: CGFloat = 1, size: CGFloat = 18, tint: NSColor? = nil) -> NSImage {
         let img = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
             let s = rect.width / 18
-            NSColor.black.setStroke()
-            NSColor.black.setFill()
+            (tint ?? NSColor.black).setStroke()
+            (tint ?? NSColor.black).setFill()
             let cx = 9 * s, horizon = 4.6 * s
             // Horizon
             let line = NSBezierPath()
@@ -39,8 +40,8 @@ enum Glyph {
             }
             return true
         }
-        img.isTemplate = true
-        img.accessibilityDescription = "Jarvis"
+        img.isTemplate = tint == nil
+        img.accessibilityDescription = tint == nil ? "Jarvis" : "Jarvis is in control"
         return img
     }
 }
@@ -52,9 +53,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let model: AppModel
     var onToggle: (() -> Void)?
     var onOpen: (() -> Void)?
+    var onTakeOver: (() -> Void)?
     private var animTimer: Timer?
     private var phase: CGFloat = 0
     private let restImage = Glyph.image()
+    private let controlImage = Glyph.image(tint: Theme.controlNS)
+    private var inControl = false
     private lazy var frames: [NSImage] = (0..<12).map { i in
         Glyph.image(rays: 0.5 + 0.5 * cos(CGFloat(i) / 12 * 2 * .pi))
     }
@@ -81,6 +85,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let ev = NSApp.currentEvent
         if ev?.type == .rightMouseUp || ev?.modifierFlags.contains(.control) == true {
             showMenu()
+        } else if model.takeoverActive {
+            showMenu(takeover: true)          // while Jarvis is in control: Stop / Pause, not the panel
         } else {
             onToggle?()
         }
@@ -100,6 +106,20 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             b.title = ""
         }
         b.toolTip = tooltip(approvals: approvals, cards: cards)
+        if model.takeoverActive {
+            stopAnimating()
+            inControl = true
+            b.image = controlImage
+            b.toolTip = "Jarvis is in control of your Mac — press esc to stop, or click here"
+            b.setAccessibilityTitle("Jarvis is in control")
+            b.appearsDisabled = false
+            return
+        }
+        if inControl {
+            inControl = false
+            b.image = restImage
+            b.setAccessibilityTitle("Jarvis")
+        }
         let busy = model.runActive || model.agentActive
         if busy { startAnimating() } else { stopAnimating() }
         b.appearsDisabled = !model.isReady && model.status == nil
@@ -136,10 +156,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     // MARK: Menu
 
-    func showMenu() {
+    func showMenu(takeover: Bool = false) {
         let menu = NSMenu()
         menu.delegate = self
-        build(menu)
+        if takeover { buildTakeover(menu) } else { build(menu) }
         // For automated checks only: close the menu by itself after N seconds.
         if let s = ProcessInfo.processInfo.environment["JARVIS_MENU_AUTOCLOSE"], let secs = Double(s) {
             let t = Timer(timeInterval: secs, repeats: false) { _ in menu.cancelTracking() }
@@ -155,6 +175,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         summary.isEnabled = false
         menu.addItem(summary)
         menu.addItem(entry("Open Jarvis", #selector(openPanel), key: ""))
+        if model.takeoverActive {
+            menu.addItem(entry("Stop Take Over", #selector(stopTakeover)))
+        } else {
+            let t = entry("Take Over…", #selector(takeOver))
+            t.isEnabled = model.isReady
+            t.toolTip = "Tell Jarvis what to do on your Mac; it uses your mouse and keyboard while you watch"
+            menu.addItem(t)
+        }
         menu.addItem(.separator())
 
         let running = model.runActive
@@ -174,6 +202,32 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(entry("Open at Login", #selector(toggleLogin), checked: model.loginItemEnabled))
         menu.addItem(.separator())
         menu.addItem(entry("Quit Jarvis", #selector(NSApplication.terminate(_:)), key: "q", target: NSApp))
+    }
+
+    /// The menu while Jarvis is in control: what it's doing, Pause / Resume, Stop.
+    private func buildTakeover(_ menu: NSMenu) {
+        let t = model.takeover
+        let head = NSMenuItem(title: "Jarvis is in control of your Mac", action: nil, keyEquivalent: "")
+        head.isEnabled = false
+        menu.addItem(head)
+        let what: String
+        if t?.paused == true { what = t?.reason ?? "Paused" }
+        else if t?.waiting == true { what = "Waiting for you" }
+        else { what = t?.step ?? "Working…" }
+        let step = NSMenuItem(title: what.count > 60 ? String(what.prefix(58)) + "…" : what, action: nil, keyEquivalent: "")
+        step.isEnabled = false
+        menu.addItem(step)
+        menu.addItem(.separator())
+        if t?.paused == true, t?.waiting == true {
+            menu.addItem(entry("Resume", #selector(resumeTakeover)))
+        } else if t?.waiting == true {
+            menu.addItem(entry("Review in Tasks…", #selector(reviewTakeover)))
+        } else {
+            menu.addItem(entry("Pause", #selector(pauseTakeover)))
+        }
+        menu.addItem(entry("Stop", #selector(stopTakeover)))
+        menu.addItem(.separator())
+        menu.addItem(entry("Open Jarvis", #selector(openPanel)))
     }
 
     private func summaryText() -> String {
@@ -200,6 +254,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     @objc private func openPanel() { onOpen?() }
+    @objc private func takeOver() { onTakeOver?() }
+    @objc private func stopTakeover() { model.stopTakeover() }
+    @objc private func pauseTakeover() { model.pauseTakeover() }
+    @objc private func resumeTakeover() { model.resumeTakeover() }
+    @objc private func reviewTakeover() { onOpen?(); model.show(.tasks) }
     @objc private func runNow() { model.runOvernight() }
     @objc private func togglePause() { model.setPaused(!(model.status?.paused ?? false)) }
     @objc private func toggleDoubleTap() {

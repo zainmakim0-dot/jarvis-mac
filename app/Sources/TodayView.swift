@@ -15,10 +15,12 @@ struct TodayView: View {
                 if model.cards == nil && model.briefing == nil {
                     SkeletonCards(count: 4)
                 } else if isEmptyKnowledge {
-                    emptyKnowledge
+                    SetupChecklist()
+                    TakeOverBox(compact: true)
                 } else {
                     if let md = model.briefing?.briefing?.body_md, !md.isEmpty { briefingCard(md) }
                     cardGroups
+                    TakeOverBox(compact: true)
                 }
             }
             .padding(Theme.gutter)
@@ -129,26 +131,6 @@ struct TodayView: View {
                 }
             }
         }
-    }
-
-    // MARK: Empty
-
-    private var emptyKnowledge: some View {
-        VStack(spacing: 12) {
-            EmptyState(symbol: "moon.stars",
-                       title: "Nothing prepared yet",
-                       message: "Jarvis builds your knowledge base overnight while your Mac charges, then prepares your morning here. You can try it now on a made-up person’s mail, calendar and messages.",
-                       buttonTitle: model.demoStarting ? "Starting…" : "Run the demo",
-                       buttonSymbol: "theatermasks.fill",
-                       busy: model.demoStarting || model.runActive,
-                       action: { model.runDemo() })
-            Text("The demo switches your own sources off while it’s on. Turn them back on in Settings → Knowledge sources, then choose Run Now.")
-                .font(.caption11).foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 300)
-        }
-        .frame(maxWidth: .infinity)
-        .card(padding: 8)
     }
 }
 

@@ -16,6 +16,8 @@
     jarvis task run ID            run it (pauses for approval on consequential steps)
     jarvis task approve ID | reject ID
     jarvis workflows              list task kinds
+    jarvis takeover "goal" [--app NAME] [--no-keyboard]   Jarvis drives your real mouse + keyboard
+                                    (asks the running Jarvis engine; press esc to stop) | takeover --stop
     jarvis backend [--supervised] everything but the UI: local API, overnight scheduler, Double Tap
                                     (the menu bar app, app/ → Jarvis.app, starts this for you)
     jarvis serve                  the local API only (for development)
@@ -140,8 +142,76 @@ def cmd_workflows(a) -> None:
         print(f"{kind:<22} {w['title']}\n    params: {', '.join(w['params'])}")
 
 
+def _api(method: str, path: str, body: dict | None = None, timeout: float = 15):
+    """Call the running engine's local API (the same guards the menu bar app passes)."""
+    import urllib.error
+    import urllib.request
+    port = int(config.load_settings()["server"]["port"])
+    data = json.dumps(body or {}).encode() if method != "GET" else None
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, method=method,
+                                 headers={"Content-Type": "application/json", "X-Jarvis": "1"})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"{}")
+        except ValueError:
+            return e.code, {"error": str(e)}
+    except (urllib.error.URLError, OSError) as e:
+        raise SystemExit(f"Jarvis isn't running (nothing answers on 127.0.0.1:{port}: {e}).\n"
+                         "Take Over runs inside the Jarvis engine, which shows the on-screen overlay and listens "
+                         "for Esc. Open Jarvis.app (or run `jarvis backend` in another terminal) and try again.")
+
+
+def cmd_takeover(a) -> None:
+    if a.stop:
+        code, out = _api("POST", "/api/takeover/stop")
+        print(out.get("result") or out.get("error") or out)
+        return
+    goal = " ".join(a.goal or []).strip()
+    if not goal:
+        raise SystemExit('Tell Jarvis what to do, e.g. jarvis takeover "In Calculator, compute 12 × 7"')
+    body: dict = {"goal": goal}
+    if a.app:
+        body["app"] = a.app
+    if a.no_keyboard:
+        body["allow_keyboard"] = False
+    code, t = _api("POST", "/api/takeover", body)
+    if code != 201:
+        raise SystemExit(t.get("error") or f"Jarvis refused ({code})")
+    tid = t["id"]
+    print(f"Take Over #{tid}: {t.get('title')}\nJarvis takes over in 3 seconds — let go of the mouse. "
+          "Press esc to stop; moving the mouse pauses it. (Ctrl-C here stops it too.)")
+    seen, waiting = 0, -1
+    try:
+        while True:
+            time.sleep(1)
+            code, t = _api("GET", f"/api/tasks/{tid}")
+            for s in (t.get("steps") or [])[seen:]:
+                print(f"  {s.get('n')}. {s.get('thought') or ''} → {s.get('observation') or ''}".rstrip())
+            seen = len(t.get("steps") or [])
+            if t.get("status") in ("done", "failed", "cancelled", "rejected"):
+                print(f"{t['status']}: {t.get('result') or ''}")
+                return
+            p = t.get("pending") or {}
+            if t.get("status") == "awaiting_approval" and waiting != seen:
+                waiting = seen
+                print(f"  waiting for you: {p.get('summary') or p.get('question') or p.get('reason')} "
+                      "(decide on screen or in Jarvis › Tasks)")
+    except KeyboardInterrupt:
+        _api("POST", "/api/takeover/stop")
+        print("\nStopped.")
+
+
 def cmd_task(a) -> None:
     from .agent import runner
+    if a.action in ("run", "approve", "reject") and a.target:
+        t = store.get_task(int(a.target))
+        if t and runner._executor_kind(t) == "screen":
+            raise SystemExit("Take Over tasks run inside the Jarvis engine (they need its overlay and Esc monitor). "
+                             "Use `jarvis takeover \"goal\"` with Jarvis running, and decide on screen or in "
+                             "Jarvis › Tasks.")
     if a.action == "new":
         from .agent.workflows import create_workflow_task
         params = dict(p.split("=", 1) for p in (a.param or []))
@@ -227,6 +297,10 @@ def main(argv: list[str] | None = None) -> None:
     sp = sub.add_parser("task"); sp.add_argument("action", nargs="?", default="list",
                                                  choices=["list", "new", "run", "approve", "reject", "show"])
     sp.add_argument("target", nargs="?"); sp.add_argument("--param", "-p", action="append"); sp.set_defaults(fn=cmd_task)
+    sp = sub.add_parser("takeover", help="Jarvis drives your real mouse and keyboard (needs Jarvis running)")
+    sp.add_argument("goal", nargs="*"); sp.add_argument("--app", help="only use this app")
+    sp.add_argument("--no-keyboard", action="store_true", help="mouse clicks only")
+    sp.add_argument("--stop", action="store_true", help="stop the running takeover"); sp.set_defaults(fn=cmd_takeover)
     sp = sub.add_parser("serve"); sp.add_argument("--no-open", action="store_true", help=argparse.SUPPRESS)
     sp.set_defaults(fn=cmd_serve)
     sp = sub.add_parser("backend"); sp.add_argument("--supervised", action="store_true"); sp.set_defaults(fn=cmd_backend)

@@ -239,6 +239,11 @@ def main(supervised: bool = False) -> None:
         daemon_loop(terminate=terminate)
 
     threading.Thread(target=scheduler, name="jarvis-scheduler", daemon=True).start()
+    try:
+        from ..agent import runner as _runner
+        _runner.fail_interrupted_takeovers()   # a takeover can't survive a restart
+    except Exception:  # noqa: BLE001
+        pass
 
     def shutdown(*_a) -> None:
         if terminate.is_set():

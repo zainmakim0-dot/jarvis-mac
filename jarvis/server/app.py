@@ -399,6 +399,37 @@ def create_app(port: int | None = None) -> FastAPI:
             raise HTTPException(400, "Expected a JSON object")
         return data
 
+    # ------------------------------------------------------------ Take Over helpers
+
+    def _takeover_state() -> dict:
+        try:
+            from ..agent.runner import takeover_state
+            return takeover_state()
+        except Exception:  # noqa: BLE001
+            return {"active": False, "task_id": None, "step": None, "paused": False}
+
+    def _start_takeover(params: dict) -> int:
+        """Create + start a takeover task (one at a time; only inside the engine with its AppKit loop)."""
+        from ..agent import runner, screen
+        from ..agent.workflows import create_workflow_task
+        busy = runner.active_takeover()
+        if busy is not None:
+            raise HTTPException(409, f"Jarvis is already in control of your Mac (task #{busy}). Stop it first.")
+        ok, why = screen.host_ready()
+        if not ok:
+            raise Unavailable(why)
+        try:
+            tid = create_workflow_task("takeover", params, None)
+        except (KeyError, ValueError) as e:
+            raise HTTPException(400, f"Can't start a takeover: {e}") from e
+        try:
+            runner.start_task(tid)
+        except runner.TakeoverBusy as e:
+            store.update_task(tid, status="failed", result=str(e))
+            raise HTTPException(409, str(e)) from e
+        store.log_activity("task", f"Take Over started: {params.get('goal', '')[:120]}", {"task_id": tid})
+        return tid
+
     # ------------------------------------------------------------ status
 
     def _models_status() -> dict:
@@ -474,6 +505,7 @@ def create_app(port: int | None = None) -> FastAPI:
             "overnight": s["overnight"],
             "paused": pause.is_paused(),
             "name": prof.get("name") or prof.get("full_name") or prof.get("first_name"),
+            "takeover": _takeover_state(),
         }
         if full:
             out["sources"] = _sources(s)
@@ -668,6 +700,8 @@ def create_app(port: int | None = None) -> FastAPI:
             wf = _workflows()
             if kind not in wf:
                 raise HTTPException(400, f"Unknown workflow: {kind!r}")
+            if kind == "takeover":
+                return _start_takeover(params)
             from ..agent.workflows import create_workflow_task
             try:
                 tid = create_workflow_task(kind, params, None)
@@ -691,6 +725,18 @@ def create_app(port: int | None = None) -> FastAPI:
             raise HTTPException(409, f"Task #{task_id} isn't waiting for approval (it is {t['status']})")
         note = body.get("note")
         note = str(note).strip() if note not in (None, "") else None
+        return await _decide(task_id, body["approved"], note)
+
+    @app.post("/api/tasks/{task_id}/resume")
+    async def resume(task_id: int):
+        """Take Over paused because you used the mouse/keyboard (pending.type "paused"): carry on."""
+        t = _get_task(task_id)
+        if t["status"] != "awaiting_approval" or (t.get("pending") or {}).get("type") != "paused":
+            raise HTTPException(409, f"Task #{task_id} isn't paused (it is {t['status']})")
+        return await _decide(task_id, True, None)
+
+    async def _decide(task_id: int, approved: bool, note: str | None) -> dict:
+        body = {"approved": approved}
         try:
             from ..agent.runner import approve as runner_approve
         except ImportError as e:
@@ -735,6 +781,51 @@ def create_app(port: int | None = None) -> FastAPI:
 
         _call("The agent", run)
         return _get_task(task_id)
+
+    @app.post("/api/takeover")
+    async def takeover(request: Request):
+        body = await _body(request)
+        goal = body.get("goal")
+        if not isinstance(goal, str) or not goal.strip():
+            raise HTTPException(400, "Tell Jarvis what to do on your Mac")
+        if len(goal) > 1000:
+            raise HTTPException(400, "That goal is too long (1,000 characters at most)")
+        params: dict = {"goal": goal.strip()}
+        app_name = body.get("app")
+        if app_name not in (None, ""):
+            if not isinstance(app_name, str) or len(app_name) > 60:
+                raise HTTPException(400, "app must be an app name")
+            params["app"] = app_name.strip()
+        if "allow_keyboard" in body:
+            if not isinstance(body["allow_keyboard"], bool):
+                raise HTTPException(400, "allow_keyboard must be true or false")
+            params["allow_keyboard"] = body["allow_keyboard"]
+        tid = _call("Take Over", lambda: _start_takeover(params))
+        return JSONResponse(_get_task(tid), 201)
+
+    @app.post("/api/takeover/stop")
+    def takeover_stop():
+        def run():
+            from ..agent.runner import stop_takeover
+            return stop_takeover("Stopped by you.")
+        tid = _call("Take Over", run)
+        if tid is None:
+            raise HTTPException(409, "Jarvis isn't in control of your Mac right now")
+        return _get_task(tid)
+
+    @app.post("/api/takeover/pause")
+    def takeover_pause():
+        def run():
+            from ..agent.runner import pause_takeover
+            return pause_takeover("You paused Jarvis")
+        tid = _call("Take Over", run)
+        if tid is None:
+            raise HTTPException(409, "Jarvis isn't acting on your Mac right now (nothing to pause)")
+        return {"task_id": tid, "takeover": _takeover_state()}
+
+    @app.get("/api/takeover")
+    def takeover_status():
+        return _takeover_state()
 
     @app.get("/api/workflows")
     def workflows():

@@ -8,6 +8,7 @@ struct TasksView: View {
         PanelScroll {
             VStack(alignment: .leading, spacing: 18) {
                 header
+                TakeOverBox()
                 if let e = model.errors["tasks"] {
                     Banner(tone: .error, text: e, onClose: { model.errors["tasks"] = nil })
                 }
@@ -18,7 +19,7 @@ struct TasksView: View {
                     if tasks.isEmpty {
                         EmptyState(symbol: "cursorarrow.motionlines",
                                    title: "Nothing in progress",
-                                   message: "Jarvis can fill in forms, cancel subscriptions, book a hotel or work a Mac app, with its own cursor in its own window. It always stops and asks before anything is submitted, paid, booked or sent.",
+                                   message: "Jarvis can fill in forms, cancel subscriptions, book a hotel or work a Mac app with its own cursor, or take over your Mac while you watch. It always stops and asks before anything is submitted, paid, booked or sent.",
                                    buttonTitle: "New Task", buttonSymbol: "plus",
                                    action: { model.push(.newTask) })
                             .card(padding: 4)
@@ -71,6 +72,7 @@ struct TasksView: View {
 
     private var subtitle: String {
         let a = model.approvalsCount, r = model.status?.counts?.tasks_active ?? 0
+        if model.takeoverActive { return "Jarvis is in control of your Mac · press esc to stop" }
         if a > 0 { return a == 1 ? "One step needs your OK" : "\(a) steps need your OK" }
         if r > 0 { return "Jarvis is working in its own window" }
         return "Nothing is submitted without your approval"
@@ -97,8 +99,9 @@ struct ApprovalCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(task.title ?? "Task #\(task.id)").font(.cardTitle).lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
-                    Label(kind == "question" ? "Has a question for you" : kind == "action" ? "Waiting for your approval" : "Ready for your review",
-                          systemImage: kind == "question" ? "questionmark.circle.fill" : "hand.raised.fill")
+                    Label(kind == "question" ? "Has a question for you" : kind == "action" ? "Waiting for your approval"
+                            : kind == "paused" ? "Paused — your Mac is yours" : "Ready for your review",
+                          systemImage: kind == "question" ? "questionmark.circle.fill" : kind == "paused" ? "pause.circle.fill" : "hand.raised.fill")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(Theme.warning)
                 }
@@ -108,6 +111,7 @@ struct ApprovalCard: View {
             switch kind {
             case "question": questionBody
             case "review", "report": reviewBody
+            case "paused": pausedBody
             default: actionBody
             }
 
@@ -130,9 +134,9 @@ struct ApprovalCard: View {
                 if let what = actionDescription {
                     InfoLine(label: "Wants to", value: what)
                 }
-                if pending.title != nil || pending.url != nil {
-                    InfoLine(label: "On", value: [pending.title, Format.host(pending.url)].compactMap { $0 }.filter { !$0.isEmpty }
-                        .joined(separator: " — "))
+                if pending.title != nil || pending.url != nil || pending.app != nil {
+                    InfoLine(label: "On", value: [pending.app, pending.title, Format.host(pending.url)].compactMap { $0 }
+                        .filter { !$0.isEmpty }.joined(separator: " — "))
                 }
             }
         }
@@ -152,6 +156,26 @@ struct ApprovalCard: View {
         case "select": return "Choose “\(a["option"]?.string ?? "")” in “\(name ?? "a list")”"
         case "press": return "Press \(a["key"]?.string ?? "a key")"
         default: return Format.humanize(type) + (name.map { " “\($0)”" } ?? "")
+        }
+    }
+
+    // MARK: paused (Take Over: you touched the mouse / keyboard)
+
+    @ViewBuilder
+    private var pausedBody: some View {
+        Text(pending.reason ?? "Jarvis paused.").font(.body13)
+        Text("Resume and Jarvis looks at the screen again, then carries on after a 3-second countdown.")
+            .font(.caption11).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        if let path = pending.screenshot { ScreenshotThumb(path: path, title: task.title ?? "Screenshot") }
+        HStack(spacing: 8) {
+            Spacer()
+            if busy { ProgressView().controlSize(.small) }
+            Button("Stop") { model.approve(task, approved: false, note: nil) }
+                .buttonStyle(PillButtonStyle(kind: .secondary, small: false))
+                .disabled(busy)
+            Button("Resume") { model.resume(taskID: task.id) }
+                .buttonStyle(PillButtonStyle(kind: .prominent, small: false))
+                .disabled(busy)
         }
     }
 
@@ -353,6 +377,10 @@ struct RunningTaskCard: View {
 
     private var statusText: String {
         let n = task.steps?.count ?? task.step_count ?? 0
+        if task.kind == "takeover", task.status == "running" {
+            let step = model.takeover?.task_id == task.id ? model.takeover?.step : nil
+            return "In control of your Mac" + (step.map { " · \($0)" } ?? " · press esc to stop")
+        }
         switch task.status {
         case "queued": return "Starting…"
         case "approved": return "Approved, carrying on…"

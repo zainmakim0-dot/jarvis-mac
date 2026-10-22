@@ -79,6 +79,9 @@ DEFAULTS: dict = {
                               "send", "delete", "cancel subscription", "checkout", "sign", "transfer"],
         "browser_channel": "chrome",
         "headless": False,
+        # Take Over (Jarvis drives your real mouse and keyboard): hard time limit per takeover,
+        # not counting the time it waits for you.
+        "takeover_max_minutes": 10,
     },
     "server": {"host": "127.0.0.1", "port": 8777},
     # Double Tap: tap the key twice quickly to draft a reply in your voice where your cursor is.

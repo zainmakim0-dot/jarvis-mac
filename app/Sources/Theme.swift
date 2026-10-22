@@ -27,6 +27,9 @@ enum Theme {
     static let sunrise = LinearGradient(colors: [Color(red: 1.0, green: 0.62, blue: 0.24), Color(red: 0.96, green: 0.36, blue: 0.42)],
                                         startPoint: .topLeading, endPoint: .bottomTrailing)
     static let warning = Color(nsColor: .systemOrange)
+    /// Take Over's violet (the same as the on-screen border, pill and virtual cursor).
+    static let controlNS = NSColor(calibratedRed: 0.55, green: 0.36, blue: 0.96, alpha: 1)
+    static let control = Color(nsColor: controlNS)
     static let positive = Color(nsColor: .systemGreen)
     static let negative = Color(nsColor: .systemRed)
 }
@@ -65,6 +68,7 @@ struct KindStyle {
         case "cancel_subscription": return .init(symbol: "scissors", color: Color(nsColor: .systemPink))
         case "expense_report": return .init(symbol: "creditcard.fill", color: Color(nsColor: .systemGreen))
         case "desktop": return .init(symbol: "macwindow", color: Color(nsColor: .systemIndigo))
+        case "takeover": return .init(symbol: "cursorarrow.rays", color: Theme.control)
         default: return .init(symbol: "globe", color: Color(nsColor: .systemPurple))
         }
     }
