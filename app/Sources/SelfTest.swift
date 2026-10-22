@@ -16,6 +16,7 @@ enum SelfTest {
 
         // Bundled samples decode too (they back --snapshot when the API is down).
         await sampleChecks()
+        linkPolicyChecks()
 
         guard await Backend.probe(api) else {
             print("FAIL  the API isn't answering on 127.0.0.1:\(api.port). Start Sentient (or `sentient backend`) first.")
@@ -173,6 +174,22 @@ enum SelfTest {
         } else {
             failed += 1
             print("FAIL  bundled samples: " + bad.joined(separator: "; "))
+        }
+    }
+
+    /// Untrusted links (from mail, messages, model output) must never launch apps or files.
+    private static func linkPolicyChecks() {
+        let ok = ["https://zoom.us/j/1", "http://example.com", "mailto:a@b.c", "message://%3Cid%40x%3E"]
+        let no = ["file:///Applications/Calculator.app", "file:///tmp/x.command", "javascript:alert(1)",
+                  "x-apple.systempreferences:com.apple.preference", "vnc://10.0.0.1", "ssh://host", "smb://srv/share",
+                  "sentient://tasks", "tel:123", "facetime://x", "data:text/html,hi"]
+        let wrong = ok.filter { !SafeOpen.allows(URL(string: $0)!) } + no.filter { SafeOpen.allows(URL(string: $0)!) }
+        if wrong.isEmpty {
+            passed += 1
+            print("ok    link policy: \(ok.count) allowed, \(no.count) refused")
+        } else {
+            failed += 1
+            print("FAIL  link policy: " + wrong.joined(separator: ", "))
         }
     }
 }

@@ -19,7 +19,11 @@ final class PanelController: NSObject, NSPopoverDelegate {
         self.model = model
         self.statusItem = statusItem
         super.init()
-        let host = NSHostingController(rootView: PanelView().environment(model))
+        // every link anywhere in the panel goes through the SafeOpen allowlist (views may refine it)
+        let host = NSHostingController(rootView: PanelView().environment(model)
+            .environment(\.openURL, OpenURLAction { [weak model] url in
+                model?.handleLink(url, citations: []) ?? .discarded
+            }))
         host.sizingOptions = []
         host.view.frame = NSRect(x: 0, y: 0, width: Theme.panelWidth, height: Theme.panelHeight)
         popover.contentViewController = host

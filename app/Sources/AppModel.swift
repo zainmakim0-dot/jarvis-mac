@@ -474,19 +474,18 @@ final class AppModel {
     /// Opens a URL or a local file path (artifacts are local files).
     func openTarget(_ target: String) {
         if target.hasPrefix("/api/") {
-            NSWorkspace.shared.open(api.baseURL.appendingPathComponent(String(target.dropFirst())))
-            return
-        }
-        if target.hasPrefix("/") || target.hasPrefix("~") {
-            let url = URL(fileURLWithPath: (target as NSString).expandingTildeInPath)
-            if FileManager.default.fileExists(atPath: url.path) {
-                NSWorkspace.shared.open(url)
-            } else {
-                flash("That file isn't there any more: \(url.lastPathComponent)", symbol: "exclamationmark.triangle.fill")
+            // a file the engine serves from its artifacts folder: open the local copy instead
+            if target.hasPrefix("/api/artifacts/"),
+               let rel = String(target.dropFirst("/api/artifacts/".count)).removingPercentEncoding {
+                SafeOpen.file(Paths.home.appendingPathComponent("artifacts").appendingPathComponent(rel), flash: { self.flash($0, symbol: $1) })
             }
             return
         }
-        if let url = URL(string: target) { NSWorkspace.shared.open(url) }
+        if target.hasPrefix("/") || target.hasPrefix("~") {
+            SafeOpen.file(URL(fileURLWithPath: (target as NSString).expandingTildeInPath), flash: { self.flash($0, symbol: $1) })
+            return
+        }
+        if let url = URL(string: target) { _ = SafeOpen.link(url) }
     }
 
     func handleLink(_ url: URL, citations: [Citation]) -> OpenURLAction.Result {
@@ -495,8 +494,7 @@ final class AppModel {
             if let c = citations.first(where: { $0.n == n }), let id = c.item_id { push(.item(id)) }
             return .handled
         }
-        NSWorkspace.shared.open(url)
-        return .handled
+        return SafeOpen.link(url) ? .handled : .discarded
     }
 
     // MARK: - Ask
@@ -771,4 +769,46 @@ final class AppModel {
 
 extension Array {
     subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
+}
+
+
+/// Links and files reach the panel from email, messages and model output, so they are untrusted:
+/// only web / mail links open, and local files open only when they are plain documents. Anything
+/// else (apps, scripts, unknown types, other URL schemes) is never launched.
+enum SafeOpen {
+    static let schemes: Set<String> = ["http", "https", "mailto", "message"]
+    static let documents: Set<String> = ["pdf", "txt", "md", "markdown", "csv", "tsv", "rtf", "json", "png", "jpg",
+                                         "jpeg", "gif", "heic", "webp", "tiff", "doc", "docx", "xls", "xlsx",
+                                         "ppt", "pptx", "pages", "numbers", "key", "ics", "eml", "emlx"]
+    /// HTML can run script in the browser, so only Sentient's own generated files (itineraries, reports).
+    static let ownDocuments: Set<String> = ["html", "htm"]
+
+    static func allows(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased() else { return false }
+        return schemes.contains(scheme)
+    }
+
+    @discardableResult
+    static func link(_ url: URL) -> Bool {
+        guard allows(url) else { return false }
+        return NSWorkspace.shared.open(url)
+    }
+
+    static func file(_ url: URL, flash: (String, String) -> Void) {
+        let real = url.resolvingSymlinksInPath().standardizedFileURL
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: real.path, isDirectory: &isDir) else {
+            flash("That file isn't there any more: \(url.lastPathComponent)", "exclamationmark.triangle.fill")
+            return
+        }
+        let ext = real.pathExtension.lowercased()
+        let artifacts = Paths.home.appendingPathComponent("artifacts").resolvingSymlinksInPath().standardizedFileURL.path + "/"
+        let ours = real.path.hasPrefix(artifacts)
+        let executable = !isDir.boolValue && FileManager.default.isExecutableFile(atPath: real.path) && ext.isEmpty
+        if !isDir.boolValue && !executable && (documents.contains(ext) || (ours && ownDocuments.contains(ext))) {
+            NSWorkspace.shared.open(real)
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting([real])   // show it, never launch it
+        }
+    }
 }
