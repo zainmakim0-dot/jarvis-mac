@@ -930,6 +930,21 @@ def create_app(port: int | None = None) -> FastAPI:
                 "has_key": bool(os.environ.get("OMNIROUTE_API_KEY")),
                 "dashboard": models.CLOUD["omniroute"][0].removesuffix("/v1")}
 
+    def _omni_default_model() -> str:
+        """The 'jarvis' combo (fast free models with fallbacks) when it exists in OmniRoute, else 'auto'."""
+        from .. import models
+        try:
+            import httpx
+            config.load_env()
+            base, key_name = models.CLOUD["omniroute"]
+            k = os.environ.get(key_name)
+            r = httpx.get(f"{base}/models", timeout=3, headers={"Authorization": f"Bearer {k}"} if k else {})
+            if r.status_code == 200 and any(m.get("id") == "jarvis" for m in r.json().get("data", [])):
+                return "jarvis"
+        except Exception:  # noqa: BLE001
+            pass
+        return "auto"
+
     @app.get("/api/omniroute")
     def omniroute_status():
         return _omni_status()
@@ -945,7 +960,7 @@ def create_app(port: int | None = None) -> FastAPI:
             store.log_activity("settings", "Saved the OmniRoute API key")
             return _omni_status()
         enable = body.get("enabled")
-        model = str(body.get("model") or "auto").strip()
+        model = str(body.get("model") or _omni_default_model()).strip()
         if not isinstance(enable, bool) or not re.fullmatch(r"[A-Za-z0-9._:/-]{1,100}", model):
             raise HTTPException(400, "Send {enabled: true|false, model?: 'auto'}")
         if enable:
