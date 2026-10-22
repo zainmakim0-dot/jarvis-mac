@@ -109,6 +109,7 @@ final class AppModel {
     /// The goal text exactly as a jarvis:// link filled it in (nil once you edit it or it's started).
     var linkGoal: String?
     var unfocusTakeoverToken = 0
+    var linkGoalArmed = true
     var takeoverStarting = false
     var draft = DraftBox()
     var loginItemEnabled = SMAppService.mainApp.status == .enabled
@@ -616,22 +617,29 @@ final class AppModel {
         let clean = String(String(scalars).split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").prefix(300))
         show(.tasks)
         guard !clean.isEmpty else { return }
-        // never replace something you typed yourself
+        // never replace something you typed yourself, nor a link goal that is already waiting for you
         let typed = takeoverGoal.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !typed.isEmpty && linkGoal == nil {
-            flash("A link suggested a Take Over goal; your own text was kept", symbol: "link")
+        if !typed.isEmpty {
+            flash(linkGoal == nil ? "A link suggested a Take Over goal; your own text was kept"
+                                  : "Another link tried to change the Take Over goal; it was ignored", symbol: "link")
             return
         }
         takeoverGoal = clean
         linkGoal = clean
         unfocusTakeoverToken += 1
+        // arm the button only after you've had a moment to read it
+        linkGoalArmed = false
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            if self.linkGoal == clean { self.linkGoalArmed = true }
+        }
     }
 
     /// `viaButton`: a goal a link filled in only starts from an explicit click on Take Over, never from Return.
     func startTakeover(viaButton: Bool = false) {
         let goal = takeoverGoal.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !goal.isEmpty, !takeoverStarting else { return }
-        guard linkGoal == nil || viaButton else { return }
+        guard linkGoal == nil || (viaButton && linkGoalArmed) else { return }
         takeoverStarting = true
         errors["takeover"] = nil
         Task {

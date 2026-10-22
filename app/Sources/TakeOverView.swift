@@ -30,7 +30,8 @@ struct TakeOverBox: View {
                     }
                     .buttonStyle(PillButtonStyle(kind: .prominent, small: false))
                     .disabled(model.takeoverGoal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                              || model.takeoverStarting || !model.isReady)
+                              || model.takeoverStarting || !model.isReady
+                              || (model.linkGoal != nil && !model.linkGoalArmed))
                     .help("Jarvis takes over in 3 seconds; press esc to stop")
                 }
                 if model.linkGoal != nil {
