@@ -135,7 +135,7 @@ struct GoogleCalendarRow: View {
 
     private var valid: Bool {
         let u = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        return u.hasPrefix("https://") && u.hasSuffix(".ics")
+        return u.hasPrefix("https://calendar.google.com/calendar/ical/") && u.hasSuffix(".ics")
     }
 
     private func save() {
