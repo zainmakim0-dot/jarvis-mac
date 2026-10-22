@@ -124,3 +124,21 @@ def test_heartbeat_roundtrip(jarvis_home):
     data["ts"] = time.time() - 120
     hotkey.heartbeat_path().write_text(json.dumps(data))
     assert hotkey.heartbeat()["alive"] is False
+
+
+def test_either_command_key():
+    from jarvis.doubletap.hotkey import DoubleTapDetector
+    for first, second in ((55, 55), (54, 54), (55, 54)):
+        d = DoubleTapDetector("command", 350)
+        assert not d.feed(("flags", first, True, 0.00))
+        assert not d.feed(("flags", first, False, 0.08))
+        assert not d.feed(("flags", second, True, 0.20))
+        assert d.feed(("flags", second, False, 0.27))
+    d = DoubleTapDetector("command", 350)          # ⌘C between taps is not a double tap
+    d.feed(("flags", 55, True, 0.0)); d.feed(("key", 8, 0.05)); d.feed(("flags", 55, False, 0.1))
+    d.feed(("flags", 55, True, 0.2))
+    assert not d.feed(("flags", 55, False, 0.25))
+    d = DoubleTapDetector("command", 350)          # option taps don't count
+    d.feed(("flags", 58, True, 0.0)); d.feed(("flags", 58, False, 0.05))
+    d.feed(("flags", 58, True, 0.1))
+    assert not d.feed(("flags", 58, False, 0.15))

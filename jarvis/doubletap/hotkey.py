@@ -46,10 +46,20 @@ CLASS_OF = {59: CONTROL, 62: CONTROL, 56: SHIFT, 60: SHIFT, 55: COMMAND, 54: COM
 _ALL_DEVICE = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40 | 0x2000
 
 
+# "either side" choices: a tap on the left or the right key counts
+KEY_GROUPS = {"command": (55, 54), "option": (58, 61)}
+
+
 def keycode_for(name: str) -> int:
+    return keycodes_for(name)[0]
+
+
+def keycodes_for(name: str) -> tuple[int, ...]:
+    if name in KEY_GROUPS:
+        return KEY_GROUPS[name]
     if name not in KEYCODES:
-        raise ValueError(f"unknown double-tap key {name!r}; choose one of {', '.join(KEYCODES)}")
-    return KEYCODES[name]
+        raise ValueError(f"unknown double-tap key {name!r}; choose one of {', '.join([*KEY_GROUPS, *KEYCODES])}")
+    return (KEYCODES[name],)
 
 
 def modifier_down(keycode: int, flags: int) -> bool:
@@ -78,7 +88,8 @@ def others_held(keycode: int, flags: int) -> bool:
 
 class DoubleTapDetector:
     def __init__(self, key: str | int = "right_option", interval_ms: int = 350, tap_max_s: float = TAP_MAX_S):
-        self.keycode = key if isinstance(key, int) else keycode_for(key)
+        self.keycodes = {key} if isinstance(key, int) else set(keycodes_for(key))
+        self.keycode = min(self.keycodes)
         self.interval = interval_ms / 1000.0
         self.tap_max = tap_max_s
         self.reset()
@@ -101,7 +112,7 @@ class DoubleTapDetector:
             return False
         keycode, down, t = event[1], bool(event[2]), float(event[3])
         others = bool(event[4]) if len(event) > 4 else False
-        if keycode != self.keycode:
+        if keycode not in self.keycodes:
             # another modifier (including our modifier on the other side)
             if self._down_at is not None:
                 self._dirty = True

@@ -36,7 +36,8 @@ CARD_STATUSES = {"new", "seen", "done", "dismissed"}
 MODEL_PROVIDERS = {"ollama", "gemini", "openrouter", "anthropic"}
 CLOUD_KEYS = {"gemini": "GEMINI_API_KEY", "openrouter": "OPENROUTER_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
 FINAL_TASK_STATUSES = {"done", "failed", "cancelled", "rejected"}
-DOUBLETAP_KEYS = {"right_option", "left_option", "right_command", "right_control", "right_shift", "fn"}
+DOUBLETAP_KEYS = {"command", "option", "right_option", "left_option", "right_command", "left_command",
+                  "right_control", "right_shift", "fn"}
 DRAFT_KINDS = {"email", "message", "chat", "other"}
 HEARTBEAT_FRESH_S = 30  # Double Tap's listener touches home()/doubletap.heartbeat every ~10s
 

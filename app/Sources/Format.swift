@@ -117,7 +117,9 @@ enum Format {
     }
 
     static let keyNames: [(String, String)] = [
+        ("command", "Command ⌘ (either)"), ("option", "Option ⌥ (either)"),
         ("right_option", "Right Option ⌥"), ("left_option", "Left Option ⌥"), ("right_command", "Right Command ⌘"),
+        ("left_command", "Left Command ⌘"),
         ("right_control", "Right Control ⌃"), ("right_shift", "Right Shift ⇧"), ("fn", "Fn / Globe"),
     ]
 
