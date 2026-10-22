@@ -32,6 +32,7 @@ CLOUD = {
     "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
 }
 HASH_DIM = 384
+CHAT_NUM_CTX = 16384     # one context size everywhere, so a loaded model is reused rather than reloaded
 
 
 class ModelUnavailable(RuntimeError):
@@ -89,7 +90,7 @@ def chat(messages: list[dict], role: str = "fast", system: str | None = None, js
     try:
         if provider == "ollama":
             body = {"model": name, "messages": msgs, "stream": False,
-                    "options": {"temperature": temperature, "num_ctx": 16384}, "keep_alive": "10m"}
+                    "options": {"temperature": temperature, "num_ctx": CHAT_NUM_CTX}, "keep_alive": "10m"}
             if json:
                 body["format"] = "json"
             r = httpx.post(f"{OLLAMA_URL}/api/chat", json=body, timeout=timeout)

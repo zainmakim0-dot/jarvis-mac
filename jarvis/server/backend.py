@@ -269,8 +269,10 @@ def _keep_warm(state) -> None:
             provider, name = models._split(models.model_id(role))
             if provider != "ollama":
                 return
-            httpx.post(f"{models.OLLAMA_URL}/api/generate", json={"model": name, "prompt": "", "keep_alive": WARM_KEEP},
-                       timeout=120)
+            # same options as models.chat, or Ollama would reload the model for the first real draft
+            httpx.post(f"{models.OLLAMA_URL}/api/generate",
+                       json={"model": name, "prompt": "", "keep_alive": WARM_KEEP,
+                             "options": {"num_ctx": models.CHAT_NUM_CTX}}, timeout=120)
             ep, en = models._split(models.model_id("embed"))
             if ep == "ollama":
                 httpx.post(f"{models.OLLAMA_URL}/api/embed", json={"model": en, "input": ["warm"],
