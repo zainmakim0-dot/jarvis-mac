@@ -136,6 +136,16 @@ def save_settings(patch: dict) -> dict:
     return _merge(DEFAULTS, user)
 
 
+def save_env_var(key: str, value: str) -> None:
+    """Set KEY=value in <home>/.env (owner-only) and in this process."""
+    p = home() / ".env"
+    lines = [ln for ln in (p.read_text().splitlines() if p.exists() else []) if not ln.startswith(f"{key}=")]
+    lines.append(f"{key}={value}")
+    p.write_text("\n".join(lines) + "\n")
+    os.chmod(p, 0o600)
+    os.environ[key] = value
+
+
 def load_env() -> None:
     """Load KEY=VALUE lines from <project>/.env and <home>/.env (cloud keys are optional)."""
     for f in (PROJECT_ROOT / ".env", home() / ".env"):

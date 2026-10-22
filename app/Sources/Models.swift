@@ -277,6 +277,8 @@ struct ProfileResponse: Codable, Sendable {
 }
 
 struct OmniRouteStatus: Codable, Hashable, Sendable {
+    var has_key: Bool?
+    var dashboard: String?
     var enabled: Bool?
     var model: String?
     var running: Bool?

@@ -482,3 +482,15 @@ def test_omniroute_chat_without_key(monkeypatch):
     assert models.chat([{"role": "user", "content": "hi"}], role="smart", json=True) == "yo"
     assert seen["url"].endswith("/chat/completions") and "127.0.0.1:20128" in seen["url"]
     assert "response_format" not in seen["body"] and not seen["headers"]
+
+
+def test_omniroute_key_saved_owner_only(client):
+    import os
+    from jarvis import config
+    h = {"X-Jarvis": "1"}
+    assert client.post("/api/omniroute", json={"api_key": "bad key!"}, headers=h).status_code == 400
+    r = client.post("/api/omniroute", json={"api_key": "sk-omni_abcdef123456"}, headers=h)
+    assert r.status_code == 200 and r.json()["has_key"] and "sk-omni" not in r.text
+    env = config.home() / ".env"
+    assert "OMNIROUTE_API_KEY=sk-omni_abcdef123456" in env.read_text()
+    assert oct(os.stat(env).st_mode & 0o777) == "0o600"

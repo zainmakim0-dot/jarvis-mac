@@ -924,8 +924,11 @@ def create_app(port: int | None = None) -> FastAPI:
             ok, detail = models.available("smart") if on else (None, None)
         except Exception as e:  # noqa: BLE001
             ok, detail = False, str(e)
+        config.load_env()
         return {"enabled": bool(on), "model": s["models"]["smart"].partition(":")[2] if on else None,
-                "running": ok, "detail": detail, "roles": list(OMNI_ROLES), "url": models.CLOUD["omniroute"][0]}
+                "running": ok, "detail": detail, "roles": list(OMNI_ROLES), "url": models.CLOUD["omniroute"][0],
+                "has_key": bool(os.environ.get("OMNIROUTE_API_KEY")),
+                "dashboard": models.CLOUD["omniroute"][0].removesuffix("/v1")}
 
     @app.get("/api/omniroute")
     def omniroute_status():
@@ -934,6 +937,13 @@ def create_app(port: int | None = None) -> FastAPI:
     @app.post("/api/omniroute")
     async def omniroute_set(request: Request):
         body = await _body(request)
+        if "api_key" in body:                       # just saving the key OmniRoute gave you for Jarvis
+            key = body.get("api_key")
+            if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9._\-]{8,200}", key.strip()):
+                raise HTTPException(400, "That doesn't look like an OmniRoute API key")
+            config.save_env_var("OMNIROUTE_API_KEY", key.strip())
+            store.log_activity("settings", "Saved the OmniRoute API key")
+            return _omni_status()
         enable = body.get("enabled")
         model = str(body.get("model") or "auto").strip()
         if not isinstance(enable, bool) or not re.fullmatch(r"[A-Za-z0-9._:/-]{1,100}", model):

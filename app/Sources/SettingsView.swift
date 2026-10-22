@@ -781,6 +781,8 @@ enum Luhn {
 struct OmniRouteGroup: View {
     @Environment(AppModel.self) private var model
     @State private var busy = false
+    @State private var key = ""
+    @State private var keyError: String?
 
     var body: some View {
         let s = model.omniroute
@@ -793,10 +795,30 @@ struct OmniRouteGroup: View {
                     Task { await model.setOmniRoute(v); busy = false }
                 }))
             }
-            Text("Double Tap, Ask and Take Over use OmniRoute instead of the model on this Mac. The text of those requests (the conversation you’re replying to, your question) goes to the providers you connected in OmniRoute. Overnight reading of your mail and messages, and search, stay on this Mac.")
-                .font(.caption11).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 12).padding(.bottom, 10)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Double Tap, Ask and Take Over use OmniRoute instead of the model on this Mac. The text of those requests (the conversation you’re replying to, your question) goes to the providers you connected in OmniRoute. Overnight reading of your mail and messages, and search, stay on this Mac.")
+                    .font(.caption11).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    SecureField(s?.has_key == true ? "OmniRoute API key saved — paste to replace" : "OmniRoute API key for Jarvis",
+                                text: $key)
+                        .textFieldStyle(.plain).font(.body13)
+                        .padding(.horizontal, 9).padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: .textBackgroundColor)))
+                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.secondary.opacity(0.25)))
+                    Button("Save") {
+                        Task { keyError = await model.saveOmniRouteKey(key); if keyError == nil { key = "" } }
+                    }
+                    .buttonStyle(PillButtonStyle(kind: .secondary))
+                    .disabled(key.trimmingCharacters(in: .whitespaces).count < 8)
+                }
+                Button("Open OmniRoute dashboard (connect providers, create a key)") {
+                    _ = SafeOpen.link(URL(string: s?.dashboard ?? "http://127.0.0.1:20128")!)
+                }
+                .buttonStyle(.link).font(.caption11)
+                if let keyError { Banner(tone: .error, text: keyError) }
+            }
+            .padding(.horizontal, 12).padding(.bottom, 10)
         }
         .task { await model.refreshOmniRoute() }
     }

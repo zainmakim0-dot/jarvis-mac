@@ -855,6 +855,16 @@ final class AppModel {
         omniroute = try? await api.get("/api/omniroute")
     }
 
+    func saveOmniRouteKey(_ key: String) async -> String? {
+        do {
+            omniroute = try await api.post("/api/omniroute", ["api_key": key], as: OmniRouteStatus.self)
+            flash("OmniRoute key saved", symbol: "key.fill")
+            return nil
+        } catch {
+            return (error as? APIError)?.message ?? error.localizedDescription
+        }
+    }
+
     func setOmniRoute(_ on: Bool) async {
         do {
             omniroute = try await api.post("/api/omniroute", ["enabled": on], as: OmniRouteStatus.self)
