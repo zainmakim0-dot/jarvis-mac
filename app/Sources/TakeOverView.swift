@@ -33,6 +33,13 @@ struct TakeOverBox: View {
                               || model.takeoverStarting || !model.isReady)
                     .help("Jarvis takes over in 3 seconds; press esc to stop")
                 }
+                if model.linkGoal != nil {
+                    Label("Filled in from a link — read it carefully before you press Take Over.",
+                          systemImage: "link.badge.plus")
+                        .font(.caption11.weight(.semibold))
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if !compact || focused || !model.takeoverGoal.isEmpty {
                     Text("Jarvis will use your mouse and keyboard while you watch. Press esc to stop; touching the mouse pauses it. It asks before anything that sends, pays or deletes.")
                         .font(.caption11)

@@ -105,7 +105,9 @@ final class AppModel {
     var taskBusy: Set<Int> = []
     var expandedTasks: Set<Int> = []
     var voiceRebuilding = false
-    var takeoverGoal = ""
+    var takeoverGoal = "" { didSet { if takeoverGoal != linkGoal { linkGoal = nil } } }
+    /// The goal text exactly as a jarvis:// link filled it in (nil once you edit it or it's started).
+    var linkGoal: String?
     var takeoverStarting = false
     var draft = DraftBox()
     var loginItemEnabled = SMAppService.mainApp.status == .enabled
@@ -598,6 +600,15 @@ final class AppModel {
         if let goal { takeoverGoal = goal }
         show(.tasks)
         focusTakeoverToken += 1
+    }
+
+    /// A link may only suggest a goal: it is shown with a warning and the field is NOT focused,
+    /// so a stray Return can't start it — you read it and press Take Over yourself.
+    func suggestTakeoverFromLink(_ goal: String) {
+        let clean = String(goal.filter { !$0.isNewline && $0 != "\t" }.prefix(300))
+        takeoverGoal = clean
+        linkGoal = clean
+        show(.tasks)
     }
 
     func startTakeover() {

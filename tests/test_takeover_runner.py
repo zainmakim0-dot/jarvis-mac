@@ -215,7 +215,8 @@ def test_return_needs_approval(fake_llm, fake_screen):
 
 
 @pytest.mark.parametrize("app,bundle,title,every", [
-    ("Terminal", "com.apple.Terminal", "zsh", False),
+    ("Terminal", "com.apple.Terminal", "zsh", True),            # can run code: every action
+    ("System Settings", "com.apple.systempreferences", "General", False),   # first action only
     ("Jarvis", "local.jarvis", "", True),
     ("1Password", "com.1password.1password", "Vault", True),
     ("System Settings", "com.apple.systempreferences", "Privacy & Security", True),

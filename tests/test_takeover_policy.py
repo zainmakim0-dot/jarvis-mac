@@ -54,7 +54,7 @@ def test_app_reasons():
     general = app_reason("System Settings", "com.apple.systempreferences", "General")
     assert general and not general["every"]
     term = app_reason("Terminal", "com.apple.Terminal", "zsh")
-    assert term and not term["every"] and "first action" in term["reason"]
+    assert term and term["every"] and "every action" in term["reason"]   # terminals: ask every time
     assert app_reason("Calculator", "com.apple.calculator", "Calculator") is None
     assert app_reason(None) is None
 
@@ -93,3 +93,26 @@ def test_screen_vocabulary():
     assert "needs \"app\"" in prompt.validate({"type": "switch_app", "app": ""}, els, "screen")
     assert prompt.describe_action({"type": "switch_app", "app": "Safari"}) == "switch_app Safari"
     assert "Take Over" in prompt.system_prompt("screen")
+
+
+# ---- security review: code-capable apps and Return in disguise
+
+from jarvis.agent import policy as _policy
+
+
+def test_every_action_needs_approval_in_code_capable_apps():
+    for app, bid in (("iTerm2", "com.googlecode.iterm2"), ("Visual Studio Code", "com.microsoft.VSCode"),
+                     ("Cursor", ""), ("Xcode", "com.apple.dt.Xcode"), ("Ghostty", ""), ("Terminal", "")):
+        r = _policy.app_reason(app, bid)
+        assert r and r["every"] is True, app
+
+
+def test_ordinary_apps_are_not_flagged():
+    assert _policy.app_reason("Calculator", "com.apple.calculator") is None
+
+
+def test_control_newline_chords_count_as_return_in_mac_apps():
+    el = {"role": "textbox", "ax_role": "AXTextArea"}
+    for key in ("Control+m", "Control+j", "Control+o", "ctrl+M"):
+        assert _policy.needs_approval({"type": "press", "key": key}, el, executor="screen"), key
+    assert _policy.needs_approval({"type": "press", "key": "Control+a"}, el, executor="screen") is None

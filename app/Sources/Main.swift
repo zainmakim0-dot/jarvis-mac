@@ -128,7 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let goal = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                     .queryItems?.first(where: { $0.name == "goal" })?.value
                 panel.show(section: .tasks)
-                model.focusTakeover(goal: goal.map { String($0.prefix(1000)) })
+                if let goal, !goal.isEmpty { model.suggestTakeoverFromLink(goal) } else { model.focusTakeover() }
             } else {
                 panel.show(section: PanelSection(rawValue: target) ?? .today)
             }

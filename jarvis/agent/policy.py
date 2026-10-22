@@ -134,6 +134,17 @@ PASSWORD_APPS = {"1password", "1password 7", "1password 8", "com.1password.1pass
                  "passwords", "com.apple.passwords", "keychain access", "com.apple.keychainaccess"}
 SETTINGS_APPS = {"system settings", "system preferences", "com.apple.systempreferences", "com.apple.settings"}
 PRIVACY_TITLES = re.compile(r"privacy|security|passwords|login items|users & groups|touch id", re.I)
+# Apps where keystrokes can run code (terminals, editors with a built-in terminal, script runners):
+# Take Over asks before EVERY action in them.
+CODE_APPS = {"terminal", "com.apple.terminal", "iterm", "iterm2", "com.googlecode.iterm2", "warp", "dev.warp.warp-stable",
+             "ghostty", "com.mitchellh.ghostty", "kitty", "net.kovidgoyal.kitty", "alacritty", "org.alacritty",
+             "hyper", "co.zeit.hyper", "wezterm", "com.github.wez.wezterm", "tabby", "termius",
+             "script editor", "com.apple.scripteditor2", "automator", "com.apple.automator", "shortcuts",
+             "com.apple.shortcuts", "visual studio code", "code", "com.microsoft.vscode", "cursor",
+             "com.todesktop.230313mzl4w4u92", "zed", "dev.zed.zed", "windsurf", "xcode", "com.apple.dt.xcode",
+             "intellij idea", "pycharm", "webstorm", "goland", "rubymine", "phpstorm", "clion", "rider", "datagrip",
+             "android studio", "fleet", "sublime text", "com.sublimetext.4", "nova", "com.panic.nova",
+             "python launcher", "utm", "parallels desktop", "docker desktop", "console", "activity monitor"}
 
 
 def _norm_app(name: str | None) -> str:
@@ -153,6 +164,8 @@ def app_reason(app: str | None, bundle_id: str | None = None, window_title: str 
     if names & SETTINGS_APPS and PRIVACY_TITLES.search(window_title or ""):
         return {"every": True, "reason": "This is System Settings › Privacy & Security, so Jarvis asks before "
                                          "every action there"}
+    if names & CODE_APPS:
+        return {"every": True, "reason": f"{label} can run code, so Jarvis asks before every action there"}
     from .desktop import is_sensitive_app
     if any(is_sensitive_app(n) for n in names):
         return {"every": False, "reason": f"{label} can run commands or change system settings, so Jarvis asks "
@@ -327,6 +340,9 @@ def needs_approval(action: dict, element: dict | None, executor: str | None = No
             parts = (norm[:-2].split("+") if norm != "+" else []) + ["+"]
         base = parts[-1] if parts else ""
         mods = set(parts[:-1])
+        if is_desktop(element, executor) and "Control" in mods and base.lower() in ("m", "j", "o"):
+            # ⌃M / ⌃J / ⌃O are carriage return / line feed in terminals and many text fields: a Return in disguise
+            return f"Pressing {norm} in a Mac app works like Return (it can send or run something)"
         if is_desktop(element, executor) and base in ("Enter", "NumpadEnter"):
             # in native apps Return sends (Messages, Mail), runs (Terminal) or confirms dialogs
             return f"Pressing {norm} in a Mac app can send, run or confirm something"

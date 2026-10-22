@@ -64,6 +64,8 @@ SENSITIVE_APPS = {"terminal", "com.apple.terminal", "iterm", "iterm2", "com.goog
                   "system settings", "system preferences", "com.apple.systempreferences", "com.apple.settings",
                   "warp", "dev.warp.warp-stable", "ghostty", "com.mitchellh.ghostty", "kitty", "alacritty",
                   "hyper", "console", "activity monitor"}
+from .policy import CODE_APPS  # noqa: E402  (one list of code-capable apps for both executors)
+SENSITIVE_APPS |= CODE_APPS
 CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]")
 
 
