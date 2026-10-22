@@ -455,6 +455,7 @@ def test_omniroute_switch(client, monkeypatch):
     r = client.post("/api/omniroute", json={"enabled": False}, headers=h).json()
     s = config.load_settings()
     assert not r["enabled"] and s["models"]["smart"] == config.DEFAULTS["models"]["smart"]
+    assert s["allow_cloud"] is False                                       # consent goes back off with it
     assert client.post("/api/omniroute", json={"enabled": True, "model": "x; rm -rf"}, headers=h).status_code == 400
 
 

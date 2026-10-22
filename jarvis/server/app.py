@@ -942,7 +942,11 @@ def create_app(port: int | None = None) -> FastAPI:
             patch = {"allow_cloud": True, "models": {r: f"omniroute:{model}" for r in OMNI_ROLES}}
             msg = f"Double Tap, Ask and Take Over now use OmniRoute ({model})"
         else:
-            patch = {"models": {r: config.DEFAULTS["models"][r] for r in OMNI_ROLES}}
+            restored = {r: config.DEFAULTS["models"][r] for r in OMNI_ROLES}
+            current = dict(config.load_settings()["models"], **restored)
+            still_cloud = any(not str(v).startswith("ollama:") for v in current.values())
+            # turning OmniRoute off also turns cloud use back off, unless another role still points at the cloud
+            patch = {"models": restored, **({} if still_cloud else {"allow_cloud": False})}
             msg = "Back to on-device models for Double Tap, Ask and Take Over"
         config.save_settings(patch)
         models_cache.get(_models_status, True)
