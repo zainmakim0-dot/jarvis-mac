@@ -3,9 +3,9 @@ import os
 
 import pytest
 
-from sentient import connectors, store
-from sentient.connectors import mail
-from sentient.connectors.mail import MailConnector, mailbox_name, parse_message, read_emlx
+from jarvis import connectors, store
+from jarvis.connectors import mail
+from jarvis.connectors.mail import MailConnector, mailbox_name, parse_message, read_emlx
 
 from test_connectors_fixtures import NOW, ACCT, add_mail, build_accounts, build_mail, emlx
 
@@ -143,7 +143,7 @@ def test_emlx_and_mailbox_helpers(tmp_path):
 
 
 def test_ingest_end_to_end(mailroot, tmp_path, monkeypatch):
-    monkeypatch.setenv("SENTIENT_NOW", str(NOW))
+    monkeypatch.setenv("JARVIS_NOW", str(NOW))
     monkeypatch.setattr(mail, "MAIL_ROOT", mailroot)
     monkeypatch.setattr(mail, "ACCOUNTS_DB", build_accounts(tmp_path / "Accounts4.sqlite"))
     r = connectors.ingest(["mail"])

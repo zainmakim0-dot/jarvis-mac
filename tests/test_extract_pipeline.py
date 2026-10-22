@@ -3,8 +3,8 @@ from datetime import datetime
 
 import pytest
 
-from sentient import store
-from sentient.intel import extract as X
+from jarvis import store
+from jarvis.intel import extract as X
 
 T = datetime(2026, 10, 10, 9, 0).timestamp()
 

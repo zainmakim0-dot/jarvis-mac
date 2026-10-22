@@ -1,4 +1,4 @@
-"""Backend helpers (the AppKit part only runs in `sentient backend`)."""
+"""Backend helpers (the AppKit part only runs in `jarvis backend`)."""
 from __future__ import annotations
 
 import socket
@@ -6,8 +6,8 @@ import sys
 import time
 import types
 
-from sentient import config, db, store
-from sentient.server import backend, pause
+from jarvis import config, db, store
+from jarvis.server import backend, pause
 
 
 def _free_port() -> int:
@@ -66,9 +66,9 @@ def test_server_host_starts_the_dashboard_in_process():
 
 def test_overnight_runner(monkeypatch):
     db.get()
-    mod = types.ModuleType("sentient.overnight.pipeline")
+    mod = types.ModuleType("jarvis.overnight.pipeline")
     mod.run_overnight = lambda force=False, **kw: {"status": "ok", "force": force}
-    monkeypatch.setitem(sys.modules, "sentient.overnight.pipeline", mod)
+    monkeypatch.setitem(sys.modules, "jarvis.overnight.pipeline", mod)
     r = backend.OvernightRunner()
     assert r.start() == "Running overnight now…"
     r.thread.join(5)
@@ -76,7 +76,7 @@ def test_overnight_runner(monkeypatch):
 
 
 def test_overnight_runner_without_pipeline(monkeypatch):
-    monkeypatch.setitem(sys.modules, "sentient.overnight.pipeline", None)
+    monkeypatch.setitem(sys.modules, "jarvis.overnight.pipeline", None)
     r = backend.OvernightRunner()
     assert "isn't installed" in r.start() and r.thread is None
 
@@ -89,9 +89,9 @@ def test_doubletap_host_attach_toggle_and_errors(monkeypatch):
 
         def stop(self):
             Handle.stopped = True
-    mod = types.ModuleType("sentient.doubletap.app")
+    mod = types.ModuleType("jarvis.doubletap.app")
     mod.attach = lambda: Handle()
-    monkeypatch.setitem(sys.modules, "sentient.doubletap.app", mod)
+    monkeypatch.setitem(sys.modules, "jarvis.doubletap.app", mod)
     dt = backend.DoubleTapHost()
     assert dt.enabled() is True and dt.attach() is True and dt.running()
     assert dt.menu_title() == "Double Tap: on"
@@ -109,19 +109,19 @@ def test_doubletap_host_attach_toggle_and_errors(monkeypatch):
 
 
 def test_doubletap_host_when_module_missing(monkeypatch):
-    monkeypatch.setitem(sys.modules, "sentient.doubletap.app", None)
+    monkeypatch.setitem(sys.modules, "jarvis.doubletap.app", None)
     dt = backend.DoubleTapHost()
     assert dt.attach() is False
     assert dt.menu_title().startswith("Double Tap unavailable: not installed")
 
 
 def test_doubletap_host_when_attach_raises(monkeypatch):
-    mod = types.ModuleType("sentient.doubletap.app")
+    mod = types.ModuleType("jarvis.doubletap.app")
 
     def attach():
         raise RuntimeError("no event tap")
     mod.attach = attach
-    monkeypatch.setitem(sys.modules, "sentient.doubletap.app", mod)
+    monkeypatch.setitem(sys.modules, "jarvis.doubletap.app", mod)
     dt = backend.DoubleTapHost()
     assert dt.attach() is False and dt.menu_title() == "Double Tap unavailable: no event tap"
 

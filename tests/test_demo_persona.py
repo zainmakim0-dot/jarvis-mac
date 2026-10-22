@@ -4,9 +4,9 @@ from datetime import datetime
 
 import pytest
 
-from sentient import demo, store
-from sentient.connectors import ingest, registry
-from sentient.demo.persona import AISHA, BEN, JORDAN, ROSA, PERSONAL, WORK, Builder
+from jarvis import demo, store
+from jarvis.connectors import ingest, registry
+from jarvis.demo.persona import AISHA, BEN, JORDAN, ROSA, PERSONAL, WORK, Builder
 
 NOW = datetime(2026, 10, 21, 17, 30).timestamp()   # a Wednesday afternoon
 COLLEAGUES = {p.email for p in (JORDAN, AISHA, BEN, ROSA)} | {"team@tessellate.io"}
@@ -14,7 +14,7 @@ COLLEAGUES = {p.email for p in (JORDAN, AISHA, BEN, ROSA)} | {"team@tessellate.i
 
 @pytest.fixture(autouse=True)
 def fixed_now(monkeypatch):
-    monkeypatch.setenv("SENTIENT_NOW", str(NOW))
+    monkeypatch.setenv("JARVIS_NOW", str(NOW))
 
 
 def test_deterministic_and_unique():
@@ -133,7 +133,7 @@ def test_connector_ingest_is_idempotent():
 def test_later_day_updates_in_place(monkeypatch):
     ingest(["demo"])
     n = store.one("SELECT COUNT(*) n FROM items")["n"]
-    monkeypatch.setenv("SENTIENT_NOW", str(NOW + 86400))
+    monkeypatch.setenv("JARVIS_NOW", str(NOW + 86400))
     r = ingest(["demo"])["demo"]
     assert r["new"] == 0 and r["updated"] > 0
     assert store.one("SELECT COUNT(*) n FROM items")["n"] == n

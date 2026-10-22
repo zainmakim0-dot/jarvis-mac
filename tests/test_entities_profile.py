@@ -1,8 +1,8 @@
 from datetime import datetime
 
-from sentient import demo, store
-from sentient.connectors import ingest
-from sentient.intel import entities as E
+from jarvis import demo, store
+from jarvis.connectors import ingest
+from jarvis.intel import entities as E
 
 T = datetime(2026, 10, 10, 9, 0).timestamp()
 

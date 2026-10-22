@@ -2,9 +2,9 @@ import sqlite3
 
 import pytest
 
-from sentient import store
-from sentient.doubletap import axutil, context, insert
-from sentient.doubletap.context import Context
+from jarvis import store
+from jarvis.doubletap import axutil, context, insert
+from jarvis.doubletap.context import Context
 
 
 class El:

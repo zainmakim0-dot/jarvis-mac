@@ -14,8 +14,8 @@ sys.path.insert(0, str(Path(__file__).parent / "fixtures" / "agent_site"))
 from agent_site import Site  # noqa: E402
 from scripted import el, elements, fill_next, page_of, ref, reply, title  # noqa: E402
 
-from sentient import config, models, store  # noqa: E402
-from sentient.agent import runner, workflows  # noqa: E402
+from jarvis import config, models, store  # noqa: E402
+from jarvis.agent import runner, workflows  # noqa: E402
 
 PROFILE = {"full_name": "Ada Lovelace", "email": "ada@lovelace.dev", "phone": "+44 20 7946 0958", "country": "Portugal"}
 
@@ -469,7 +469,7 @@ def test_queued_expense_report_asks_for_review_first(site, fake_llm):
 # ------------------------------------------------------------- failures
 
 def test_browser_that_cannot_start_fails_cleanly(site, fake_llm, monkeypatch):
-    from sentient.agent import web
+    from jarvis.agent import web
     monkeypatch.setattr(web.WebExecutor, "_launch_options",
                         lambda self: iter([("nonexistent", {"executable_path": "/nonexistent/chrome"})]))
     tid = task("fill_form", url=site.url("/signup"))
@@ -541,7 +541,7 @@ def _review_task(**params):
     return tid
 
 
-def test_review_report_approved_without_submit_url_is_done(sentient_home, fake_llm):
+def test_review_report_approved_without_submit_url_is_done(jarvis_home, fake_llm):
     tid = _review_task()
     assert runner.approve(tid, True) == "done"
     t = store.get_task(tid)
@@ -550,7 +550,7 @@ def test_review_report_approved_without_submit_url_is_done(sentient_home, fake_l
     assert not [c for c in fake_llm.calls if c["role"] == "agent" and "expense" in c["messages"][0]["content"]]
 
 
-def test_review_report_rejected(sentient_home, fake_llm):
+def test_review_report_rejected(jarvis_home, fake_llm):
     tid = _review_task()
     assert runner.approve(tid, False, note="Missing the taxi receipt") == "rejected"
     t = store.get_task(tid)

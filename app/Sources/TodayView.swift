@@ -109,7 +109,7 @@ struct TodayView: View {
             VStack(spacing: 6) {
                 Image(systemName: "checkmark.seal").font(.system(size: 24, weight: .light)).foregroundStyle(.tertiary)
                 Text("You're all caught up").font(.system(size: 13, weight: .semibold))
-                Text("Sentient will prepare more overnight.").font(.body12).foregroundStyle(.secondary)
+                Text("Jarvis will prepare more overnight.").font(.body12).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 18)
@@ -137,7 +137,7 @@ struct TodayView: View {
         VStack(spacing: 12) {
             EmptyState(symbol: "moon.stars",
                        title: "Nothing prepared yet",
-                       message: "Sentient builds your knowledge base overnight while your Mac charges, then prepares your morning here. You can try it now on a made-up person’s mail, calendar and messages.",
+                       message: "Jarvis builds your knowledge base overnight while your Mac charges, then prepares your morning here. You can try it now on a made-up person’s mail, calendar and messages.",
                        buttonTitle: model.demoStarting ? "Starting…" : "Run the demo",
                        buttonSymbol: "theatermasks.fill",
                        busy: model.demoStarting || model.runActive,
@@ -304,7 +304,7 @@ struct CardRow: View {
 
     private func kind(_ a: CardAction, index: Int) -> PillKind {
         if a.type == "dismiss" { return .plain }
-        // The one main thing to do: start a task, or open something Sentient prepared (a brief, a report).
+        // The one main thing to do: start a task, or open something Jarvis prepared (a brief, a report).
         func isMain(_ x: CardAction) -> Bool {
             if x.type == "task" { return true }
             if x.type == "open", let u = x.url ?? x.href { return !(u.hasPrefix("message:") || u.hasPrefix("http")) }

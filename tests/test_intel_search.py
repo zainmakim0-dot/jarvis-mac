@@ -1,7 +1,7 @@
 import pytest
 
-from sentient import db, store
-from sentient.intel import index, search
+from jarvis import db, store
+from jarvis.intel import index, search
 from test_intel_kb import NOW, at, email, kb  # noqa: F401
 
 
@@ -66,7 +66,7 @@ def test_snippet_comes_from_matching_text(kb):
 
 
 def test_recency_breaks_ties(fake_llm, monkeypatch):
-    monkeypatch.setenv("SENTIENT_NOW", str(NOW))
+    monkeypatch.setenv("JARVIS_NOW", str(NOW))
     old, _ = store.upsert_item(email("o", "Quarterly zebra report", "zebra numbers", at(2025, 1, 1), "A <a@a.com>"))
     new, _ = store.upsert_item(email("n", "Quarterly zebra report", "zebra numbers", at(2026, 10, 20), "A <a@a.com>"))
     index.index_pending()

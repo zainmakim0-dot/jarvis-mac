@@ -5,9 +5,9 @@ import pytest
 
 import importlib
 
-from sentient import connectors
+from jarvis import connectors
 
-perm = importlib.import_module("sentient.connectors.permissions")
+perm = importlib.import_module("jarvis.connectors.permissions")
 
 KEYS = ["full_disk_access", "accessibility", "screen_recording", "calendars", "automation_notes", "ollama"]
 
@@ -68,7 +68,7 @@ def test_cached(monkeypatch):
 
 def test_package_permissions_callable_repeatedly():
     # importing the submodule must not break connectors.permissions()
-    import sentient.connectors.permissions  # noqa: F401
+    import jarvis.connectors.permissions  # noqa: F401
     assert [x["key"] for x in connectors.permissions()] == KEYS
     assert [x["key"] for x in connectors.permissions()] == KEYS
 

@@ -88,7 +88,7 @@
     {
      "label": "Open brief",
      "type": "open",
-     "url": "~/Library/Application Support/Sentient/artifacts/briefs/2026-10-22-northwind-tessellate-pilot-review-147.html",
+     "url": "~/Library/Application Support/Jarvis/artifacts/briefs/2026-10-22-northwind-tessellate-pilot-review-147.html",
      "href": "/api/artifacts/briefs/2026-10-22-northwind-tessellate-pilot-review-147.html"
     },
     {
@@ -117,7 +117,7 @@
     {
      "label": "Open brief",
      "type": "open",
-     "url": "~/Library/Application Support/Sentient/artifacts/briefs/2026-10-22-coffee-sam-whitfield-halyard-149.html",
+     "url": "~/Library/Application Support/Jarvis/artifacts/briefs/2026-10-22-coffee-sam-whitfield-halyard-149.html",
      "href": "/api/artifacts/briefs/2026-10-22-coffee-sam-whitfield-halyard-149.html"
     },
     {
@@ -215,7 +215,7 @@
     {
      "label": "Build itinerary",
      "type": "open",
-     "url": "~/Library/Application Support/Sentient/artifacts/itineraries/new-york-2026-10-27.html",
+     "url": "~/Library/Application Support/Jarvis/artifacts/itineraries/new-york-2026-10-27.html",
      "href": "/api/artifacts/itineraries/new-york-2026-10-27.html"
     },
     {
@@ -294,7 +294,7 @@
     {
      "label": "Open brief",
      "type": "open",
-     "url": "~/Library/Application Support/Sentient/artifacts/briefs/2026-10-22-design-review-onboarding-v3-148.html",
+     "url": "~/Library/Application Support/Jarvis/artifacts/briefs/2026-10-22-design-review-onboarding-v3-148.html",
      "href": "/api/artifacts/briefs/2026-10-22-design-review-onboarding-v3-148.html"
     },
     {
@@ -424,7 +424,7 @@
     {
      "label": "Review report",
      "type": "open",
-     "url": "~/Library/Application Support/Sentient/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.html",
+     "url": "~/Library/Application Support/Jarvis/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.html",
      "task_id": 1,
      "href": "/api/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.html"
     },

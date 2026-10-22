@@ -1,13 +1,13 @@
 import pytest
 
-from sentient import config, store
-from sentient.overnight import pipeline
+from jarvis import config, store
+from jarvis.overnight import pipeline
 from test_intel_kb import NOW, build_kb
 
 
 @pytest.fixture
 def no_sources(monkeypatch, fake_llm):
-    monkeypatch.setenv("SENTIENT_NOW", str(NOW))
+    monkeypatch.setenv("JARVIS_NOW", str(NOW))
     config.save_settings({"sources": {k: False for k in config.DEFAULTS["sources"]}})
     return fake_llm
 
@@ -85,7 +85,7 @@ def test_stage_deadline_times_out(no_sources, monkeypatch):
 
 
 def test_not_forced_respects_scheduler(no_sources, monkeypatch):
-    from sentient.overnight import scheduler
+    from jarvis.overnight import scheduler
     monkeypatch.setattr(scheduler, "should_run", lambda now=None: (False, "outside the overnight window"))
     run = pipeline.run_overnight()
     assert run["status"] == "skipped" and run["reason"] == "outside the overnight window"
@@ -97,7 +97,7 @@ def test_not_forced_respects_scheduler(no_sources, monkeypatch):
 
 def test_missing_module_is_not_available(no_sources, monkeypatch):
     def needs_missing(ctx):
-        pipeline._optional("sentient.intel.does_not_exist")
+        pipeline._optional("jarvis.intel.does_not_exist")
 
     monkeypatch.setattr(pipeline, "STAGES", [("extract", needs_missing)])
     run = pipeline.run_overnight(force=True)

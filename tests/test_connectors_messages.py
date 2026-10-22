@@ -4,10 +4,10 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from sentient import connectors, store
-from sentient.connectors import messages
-from sentient.connectors._util import apple_to_unix
-from sentient.connectors.messages import Contacts, MessagesConnector, decode_attributed_body
+from jarvis import connectors, store
+from jarvis.connectors import messages
+from jarvis.connectors._util import apple_to_unix
+from jarvis.connectors.messages import Contacts, MessagesConnector, decode_attributed_body
 
 from test_connectors_fixtures import NOW, add_chat_message, build_addressbook, build_chat_db, typedstream
 
@@ -122,7 +122,7 @@ def test_per_run_cap_resumes(chat):
 def test_ingest_end_to_end(tmp_path, monkeypatch):
     build_chat_db(tmp_path / "chat.db")
     build_addressbook(tmp_path / "AB")
-    monkeypatch.setenv("SENTIENT_NOW", str(NOW))
+    monkeypatch.setenv("JARVIS_NOW", str(NOW))
     monkeypatch.setattr(messages, "CHAT_DB", tmp_path / "chat.db")
     monkeypatch.setattr(messages, "ADDRESSBOOK_DIR", tmp_path / "AB")
     r = connectors.ingest(["messages"])

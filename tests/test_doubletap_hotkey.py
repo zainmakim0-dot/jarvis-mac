@@ -3,8 +3,8 @@ import time
 
 import pytest
 
-from sentient.doubletap import hotkey
-from sentient.doubletap.hotkey import DoubleTapDetector, modifier_down, others_held
+from jarvis.doubletap import hotkey
+from jarvis.doubletap.hotkey import DoubleTapDetector, modifier_down, others_held
 
 R_OPT, L_OPT, R_CMD, L_SHIFT = 61, 58, 54, 56
 
@@ -116,7 +116,7 @@ def test_flag_bits_distinguish_sides():
     assert modifier_down(62, 0x40000 | 0x2000) and not modifier_down(59, 0x40000 | 0x2000)
 
 
-def test_heartbeat_roundtrip(sentient_home):
+def test_heartbeat_roundtrip(jarvis_home):
     hotkey.write_heartbeat("right_option", 350)
     hb = hotkey.heartbeat()
     assert hb["key"] == "right_option" and hb["alive"] is True

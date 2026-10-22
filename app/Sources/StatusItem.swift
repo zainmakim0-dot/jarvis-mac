@@ -4,7 +4,7 @@ import ServiceManagement
 /// The sun-on-the-horizon glyph, drawn in code as a template image.
 enum Glyph {
     /// - Parameters:
-    ///   - rays: 0…1, how far the rays reach (animated while Sentient is working).
+    ///   - rays: 0…1, how far the rays reach (animated while Jarvis is working).
     ///   - dot: a small badge dot (something needs you, used with no count).
     static func image(rays: CGFloat = 1, size: CGFloat = 18) -> NSImage {
         let img = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
@@ -40,7 +40,7 @@ enum Glyph {
             return true
         }
         img.isTemplate = true
-        img.accessibilityDescription = "Sentient"
+        img.accessibilityDescription = "Jarvis"
         return img
     }
 }
@@ -64,15 +64,15 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         self.model = model
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
-        item.autosaveName = "SentientStatusItem"
+        item.autosaveName = "JarvisStatusItem"
         if let b = item.button {
             b.image = restImage
             b.imagePosition = .imageLeading
             b.target = self
             b.action = #selector(clicked(_:))
             b.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            b.toolTip = "Sentient"
-            b.setAccessibilityTitle("Sentient")
+            b.toolTip = "Jarvis"
+            b.setAccessibilityTitle("Jarvis")
         }
         update()
     }
@@ -112,7 +112,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         if model.runActive { parts.append("overnight run in progress") }
         if model.agentActive { parts.append("agent working") }
         if case .failed(let title, _, _) = model.backendState { parts = [title] }
-        return parts.isEmpty ? "Sentient" : "Sentient: " + parts.joined(separator: ", ")
+        return parts.isEmpty ? "Jarvis" : "Jarvis: " + parts.joined(separator: ", ")
     }
 
     private func startAnimating() {
@@ -141,7 +141,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.delegate = self
         build(menu)
         // For automated checks only: close the menu by itself after N seconds.
-        if let s = ProcessInfo.processInfo.environment["SENTIENT_MENU_AUTOCLOSE"], let secs = Double(s) {
+        if let s = ProcessInfo.processInfo.environment["JARVIS_MENU_AUTOCLOSE"], let secs = Double(s) {
             let t = Timer(timeInterval: secs, repeats: false) { _ in menu.cancelTracking() }
             RunLoop.main.add(t, forMode: .eventTracking)
         }
@@ -154,7 +154,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let summary = NSMenuItem(title: summaryText(), action: nil, keyEquivalent: "")
         summary.isEnabled = false
         menu.addItem(summary)
-        menu.addItem(entry("Open Sentient", #selector(openPanel), key: ""))
+        menu.addItem(entry("Open Jarvis", #selector(openPanel), key: ""))
         menu.addItem(.separator())
 
         let running = model.runActive
@@ -173,7 +173,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         model.refreshLoginItem()
         menu.addItem(entry("Open at Login", #selector(toggleLogin), checked: model.loginItemEnabled))
         menu.addItem(.separator())
-        menu.addItem(entry("Quit Sentient", #selector(NSApplication.terminate(_:)), key: "q", target: NSApp))
+        menu.addItem(entry("Quit Jarvis", #selector(NSApplication.terminate(_:)), key: "q", target: NSApp))
     }
 
     private func summaryText() -> String {

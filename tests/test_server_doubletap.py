@@ -11,10 +11,10 @@ from dataclasses import dataclass
 import pytest
 from fastapi.testclient import TestClient
 
-from sentient import config, db
-from sentient.server import app as appmod
+from jarvis import config, db
+from jarvis.server import app as appmod
 
-H = {"X-Sentient": "1"}
+H = {"X-Jarvis": "1"}
 
 
 @dataclass
@@ -33,16 +33,16 @@ class FakeDoubleTap:
         self.calls: list = []
         self.profile = {"counts": {"email": 4, "message": 9}, "stats": {"email": {"n": 4}}, "guide": "Short and warm.",
                         "notes": ""}
-        ctxmod = types.ModuleType("sentient.doubletap.context")
+        ctxmod = types.ModuleType("jarvis.doubletap.context")
         ctxmod.Context = FakeContext
-        draftmod = types.ModuleType("sentient.doubletap.draft")
+        draftmod = types.ModuleType("jarvis.doubletap.draft")
 
         def draft_reply(ctx, instructions=None, stream=None):
             self.calls.append((ctx, instructions))
             return {"text": f"Sure, {ctx.recipient or 'there'}!", "recipient": ctx.recipient, "kind": ctx.kind,
                     "examples_used": 3, "kb_hits": [], "model": "ollama:test", "ms": 12}
         draftmod.draft_reply = draft_reply
-        voicemod = types.ModuleType("sentient.doubletap.voice")
+        voicemod = types.ModuleType("jarvis.doubletap.voice")
         voicemod.voice_profile = lambda: dict(self.profile)
 
         def build():
@@ -56,13 +56,13 @@ class FakeDoubleTap:
             voicemod.set_notes = set_notes
         else:  # behaves like the real module: reads voice.json
             voicemod.voice_profile = lambda: json.loads((config.home() / "voice.json").read_text())
-        self.modules = {"sentient.doubletap.context": ctxmod, "sentient.doubletap.draft": draftmod,
-                        "sentient.doubletap.voice": voicemod}
+        self.modules = {"jarvis.doubletap.context": ctxmod, "jarvis.doubletap.draft": draftmod,
+                        "jarvis.doubletap.voice": voicemod}
 
 
 @pytest.fixture
 def client(monkeypatch):
-    from sentient import connectors
+    from jarvis import connectors
     monkeypatch.setattr(connectors, "permissions", lambda: [
         {"key": "accessibility", "name": "Accessibility", "ok": True, "detail": "Granted", "settings_url": "x"}])
     db.get()
@@ -99,21 +99,21 @@ def test_draft_defaults_and_validation(client, fake_dt):
     assert client.post("/api/draft", json={"thread": "x", "kind": "fax"}, headers=H).status_code == 400
     assert client.post("/api/draft", json={"thread": "x", "recipient": 5}, headers=H).status_code == 400
     assert client.post("/api/draft", json={"thread": "x" * 20001}, headers=H).status_code == 400
-    assert client.post("/api/draft", json={"thread": "x"}).status_code == 403  # no X-Sentient
+    assert client.post("/api/draft", json={"thread": "x"}).status_code == 403  # no X-Jarvis
 
 
 def test_draft_503_when_doubletap_missing(client, monkeypatch):
-    monkeypatch.setitem(sys.modules, "sentient.doubletap.draft", None)
+    monkeypatch.setitem(sys.modules, "jarvis.doubletap.draft", None)
     r = client.post("/api/draft", json={"thread": "hello"}, headers=H)
     assert r.status_code == 503 and r.json()["error"] == "Double Tap is not available yet"
 
 
 def test_draft_503_when_model_unavailable(client, fake_dt):
-    from sentient.models import ModelUnavailable
+    from jarvis.models import ModelUnavailable
 
     def down(ctx, instructions=None):
         raise ModelUnavailable("Ollama isn't running")
-    fake_dt.modules["sentient.doubletap.draft"].draft_reply = down
+    fake_dt.modules["jarvis.doubletap.draft"].draft_reply = down
     r = client.post("/api/draft", json={"thread": "hello"}, headers=H)
     assert r.status_code == 503 and "Ollama isn't running" in r.json()["error"]
 
@@ -150,7 +150,7 @@ def test_voice_notes_fallback_without_set_notes(client, monkeypatch):
 
 
 def test_voice_503_when_missing(client, monkeypatch):
-    monkeypatch.setitem(sys.modules, "sentient.doubletap.voice", None)
+    monkeypatch.setitem(sys.modules, "jarvis.doubletap.voice", None)
     assert client.get("/api/voice").status_code == 503
     assert client.post("/api/voice/rebuild", headers=H).status_code == 503
     assert client.put("/api/voice/notes", json={"notes": "x"}, headers=H).status_code == 503
@@ -160,7 +160,7 @@ def test_doubletap_status(client, fake_dt):
     s = client.get("/api/doubletap/status").json()
     assert s["enabled"] is True and s["key"] == "right_option" and s["interval_ms"] == 350
     assert s["accessibility"] is True and s["listener_running"] is False and s["heartbeat_age"] is None
-    assert s["available"] is True and "sentient backend" in s["start_commands"]
+    assert s["available"] is True and "jarvis backend" in s["start_commands"]
     hb = config.home() / "doubletap.heartbeat"
     hb.write_text("{}")
     s = client.get("/api/doubletap/status").json()
@@ -174,12 +174,12 @@ def test_doubletap_status(client, fake_dt):
 
 
 def test_doubletap_status_when_module_and_permissions_missing(client, monkeypatch):
-    from sentient import connectors
+    from jarvis import connectors
 
     def boom():
         raise ImportError("x")
     monkeypatch.setattr(connectors, "permissions", boom)
-    monkeypatch.setitem(sys.modules, "sentient.doubletap.draft", None)
+    monkeypatch.setitem(sys.modules, "jarvis.doubletap.draft", None)
     monkeypatch.setattr(appmod, "_accessibility_trusted", lambda: (False, "Not granted"))
     s = client.get("/api/doubletap/status").json()
     assert s["available"] is False and s["unavailable_reason"]

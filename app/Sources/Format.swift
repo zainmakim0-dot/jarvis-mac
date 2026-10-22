@@ -125,7 +125,7 @@ enum Format {
 
     static let paramLabels: [String: (String, String)] = [
         "url": ("Web address", "https://…"),
-        "instructions": ("Anything Sentient should know", "e.g. use my work email"),
+        "instructions": ("Anything Jarvis should know", "e.g. use my work email"),
         "destination": ("Destination", "City or neighbourhood"),
         "check_in": ("Check in", "YYYY-MM-DD"),
         "check_out": ("Check out", "YYYY-MM-DD"),
@@ -134,7 +134,7 @@ enum Format {
         "manage_url": ("Account page", "https://…"),
         "report_path": ("Report file", "/path/to/report.html"),
         "submit_url": ("Submit at", "https://… expense site"),
-        "goal": ("What should Sentient do?", "Describe the goal in a sentence or two"),
+        "goal": ("What should Jarvis do?", "Describe the goal in a sentence or two"),
         "app": ("App", "e.g. Numbers"),
     ]
 

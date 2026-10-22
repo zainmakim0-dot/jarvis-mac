@@ -1,7 +1,7 @@
 from datetime import date
 
-from sentient import models
-from sentient.intel import ask as ask_mod
+from jarvis import models
+from jarvis.intel import ask as ask_mod
 from test_intel_kb import at, kb  # noqa: F401
 
 

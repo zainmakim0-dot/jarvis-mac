@@ -1,8 +1,8 @@
 """Approval policy: what pauses for the user, and regression tests for known bypasses."""
 import pytest
 
-from sentient.agent import policy
-from sentient.agent.policy import needs_approval
+from jarvis.agent import policy
+from jarvis.agent.policy import needs_approval
 
 PAY_BUTTON = {"role": "button", "tag": "button", "name": "Pay now", "type": "button"}
 SUBMIT_INPUT = {"role": "button", "tag": "input", "type": "submit", "value": "Place order", "submit": True,
@@ -125,7 +125,7 @@ def test_normalize_key(raw, norm):
 
 
 def test_web_executor_uses_the_policy_normaliser():
-    from sentient.agent import web
+    from jarvis.agent import web
     assert web.normalize_key is policy.normalize_key
 
 

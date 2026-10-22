@@ -1,6 +1,6 @@
 import Foundation
 
-// Shapes of the Sentient JSON API (sentient/server/app.py). Property names follow the JSON keys
+// Shapes of the Jarvis JSON API (jarvis/server/app.py). Property names follow the JSON keys
 // (snake_case) on purpose: a key-conversion strategy would also rewrite dictionary keys such as
 // task params. Anything the server may omit is optional.
 

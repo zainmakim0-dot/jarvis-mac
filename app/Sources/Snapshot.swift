@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// `Sentient --snapshot DIR [--sample] [--fast]`: renders every panel section in light and dark to PNGs.
+/// `Jarvis --snapshot DIR [--sample] [--fast]`: renders every panel section in light and dark to PNGs.
 ///
 /// Uses live data from the running API (falls back to the bundled sample JSON when it isn't up, or
 /// with --sample). Views are rendered in an offscreen window and captured with cacheDisplay, because
@@ -90,9 +90,9 @@ enum Snapshot {
         shot("tasks-states", setup: { model.section = .tasks }) { PanelView() }
         (model.tasks, model.taskDetails, model.status) = saved
 
-        shot("starting", full: false, setup: { model.backendState = .starting("Starting Sentient…"); model.status = nil }) { PanelView() }
+        shot("starting", full: false, setup: { model.backendState = .starting("Starting Jarvis…"); model.status = nil }) { PanelView() }
         shot("failed", full: false, setup: {
-            model.backendState = .failed(title: "Sentient’s engine isn’t installed",
+            model.backendState = .failed(title: "Jarvis’s engine isn’t installed",
                                          message: "There is no Python environment at \(Paths.repo.path)/.venv.",
                                          hint: "cd \(Paths.repo.path) && uv sync")
         }) { PanelView() }

@@ -2,16 +2,16 @@ from datetime import datetime
 
 import pytest
 
-from sentient import store
-from sentient.connectors import ingest
-from sentient.intel import entities as E
+from jarvis import store
+from jarvis.connectors import ingest
+from jarvis.intel import entities as E
 
 T = datetime(2026, 10, 10, 9, 0).timestamp()
 
 
 @pytest.fixture(autouse=True)
 def fixed_now(monkeypatch):
-    monkeypatch.setenv("SENTIENT_NOW", str(datetime(2026, 10, 21, 17, 30).timestamp()))
+    monkeypatch.setenv("JARVIS_NOW", str(datetime(2026, 10, 21, 17, 30).timestamp()))
 
 
 def email(ext, author, to, body="Hi", title="hello", ts=T, from_me=False, cc=()):

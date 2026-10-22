@@ -1,6 +1,6 @@
 """Live: the real local agent model (qwen2.5:14b via Ollama) drives the fixture site, headless.
 
-    SENTIENT_LIVE=1 uv run pytest tests/test_agent_live.py -q -s
+    JARVIS_LIVE=1 uv run pytest tests/test_agent_live.py -q -s
 
 It must fill the sign-up form from the profile and get the hotel booking to the approval pause,
 without submitting anything consequential on its own.
@@ -16,8 +16,8 @@ from conftest import live
 sys.path.insert(0, str(Path(__file__).parent / "fixtures" / "agent_site"))
 from agent_site import Site  # noqa: E402
 
-from sentient import config, models, store  # noqa: E402
-from sentient.agent import runner, workflows  # noqa: E402
+from jarvis import config, models, store  # noqa: E402
+from jarvis.agent import runner, workflows  # noqa: E402
 
 pytestmark = pytest.mark.live
 
@@ -28,7 +28,7 @@ PROFILE = {"full_name": "Ada Lovelace", "email": "ada@lovelace.dev", "phone": "+
 @pytest.fixture
 def live_site():
     if not live():
-        pytest.skip("set SENTIENT_LIVE=1 to run against the local model")
+        pytest.skip("set JARVIS_LIVE=1 to run against the local model")
     ok, why = models.available("agent")
     if not ok:
         pytest.skip(f"agent model unavailable: {why}")

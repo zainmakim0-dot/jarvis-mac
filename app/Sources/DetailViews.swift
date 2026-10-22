@@ -142,7 +142,7 @@ struct NewTaskView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("New task").font(.panelTitle)
-                        Text("Sentient works in its own window with its own cursor, and stops for your approval before anything is submitted, paid, booked or sent.")
+                        Text("Jarvis works in its own window with its own cursor, and stops for your approval before anything is submitted, paid, booked or sent.")
                             .font(.body12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.horizontal, 4)

@@ -24,7 +24,7 @@ enum Main {
             return
         }
 
-        // One Sentient at a time: a second launch just opens the running one's panel.
+        // One Jarvis at a time: a second launch just opens the running one's panel.
         let me = ProcessInfo.processInfo.processIdentifier
         if let id = Bundle.main.bundleIdentifier,
            let other = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { $0.processIdentifier != me }) {
@@ -101,9 +101,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    /// sentient://today | ask[?q=…] | tasks | settings | new-task | menu — open the panel there (scripts, Shortcuts).
+    /// jarvis://today | ask[?q=…] | tasks | settings | new-task | menu — open the panel there (scripts, Shortcuts).
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls where url.scheme == "sentient" {
+        for url in urls where url.scheme == "jarvis" {
             let target = (url.host ?? url.path).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             if target == "menu" {
                 DispatchQueue.main.async { self.statusItem.showMenu() }

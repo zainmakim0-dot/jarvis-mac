@@ -3,10 +3,10 @@ import json
 
 import pytest
 
-from sentient import config, connectors, store
-from sentient.connectors import calendar as cal_mod
-from sentient.connectors import mail, messages, screenshots
-from sentient.connectors import notes as notes_mod
+from jarvis import config, connectors, store
+from jarvis.connectors import calendar as cal_mod
+from jarvis.connectors import mail, messages, screenshots
+from jarvis.connectors import notes as notes_mod
 
 from test_connectors_fixtures import NOW, build_accounts, build_addressbook, build_chat_db, build_files, build_mail
 from test_connectors_notes_calendar import EVENTS, NOTES, FakeNotes
@@ -16,7 +16,7 @@ SOURCES = ["mail", "messages", "notes", "calendar", "files", "screenshots"]
 
 @pytest.fixture
 def fixtures(tmp_path, monkeypatch):
-    monkeypatch.setenv("SENTIENT_NOW", str(NOW))
+    monkeypatch.setenv("JARVIS_NOW", str(NOW))
     build_mail(tmp_path / "Mail")
     build_chat_db(tmp_path / "chat.db")
     build_addressbook(tmp_path / "AB")

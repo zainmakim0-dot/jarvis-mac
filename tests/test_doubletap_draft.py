@@ -1,8 +1,8 @@
 import pytest
 
-from sentient import config, models, store
-from sentient.doubletap import draft, voice
-from sentient.doubletap.context import Context
+from jarvis import config, models, store
+from jarvis.doubletap import draft, voice
+from jarvis.doubletap.context import Context
 
 from test_doubletap_voice import NOW, email, kb, message  # noqa: F401,F811  (fixture + helpers)
 
@@ -132,7 +132,7 @@ def test_postprocess_unit():
 
 
 def test_guard_replaces_invented_specifics():
-    from sentient.doubletap.guard import unsupported_specifics
+    from jarvis.doubletap.guard import unsupported_specifics
     src = "Can we move it to Friday? Your free time: Fri 23 Oct 09:00–12:00; Mon 26 Oct 14:00–18:00. Price is $38/seat."
     out, rep = unsupported_specifics("How about Friday Oct 23 at 10am? Or 4:30pm Monday. $38 works, $45 doesn't. "
                                      "I'll send it by EOD.", src)

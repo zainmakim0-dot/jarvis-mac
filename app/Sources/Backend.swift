@@ -1,30 +1,30 @@
 import AppKit
 import Foundation
 
-/// Where Sentient keeps its data and code.
+/// Where Jarvis keeps its data and code.
 enum Paths {
-    /// SENTIENT_HOME if set, else ~/Library/Application Support/Sentient (same rule as config.home()).
+    /// JARVIS_HOME if set, else ~/Library/Application Support/Jarvis (same rule as config.home()).
     static var home: URL {
-        if let h = ProcessInfo.processInfo.environment["SENTIENT_HOME"], !h.isEmpty {
+        if let h = ProcessInfo.processInfo.environment["JARVIS_HOME"], !h.isEmpty {
             return URL(fileURLWithPath: (h as NSString).expandingTildeInPath)
         }
         return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Sentient")
+            .appendingPathComponent("Library/Application Support/Jarvis")
     }
 
-    /// The Python project. Baked into Info.plist by build.sh; SENTIENT_REPO overrides it.
+    /// The Python project. Baked into Info.plist by build.sh; JARVIS_REPO overrides it.
     static var repo: URL {
-        if let r = ProcessInfo.processInfo.environment["SENTIENT_REPO"], !r.isEmpty {
+        if let r = ProcessInfo.processInfo.environment["JARVIS_REPO"], !r.isEmpty {
             return URL(fileURLWithPath: (r as NSString).expandingTildeInPath)
         }
-        if let r = Bundle.main.object(forInfoDictionaryKey: "SentientRepo") as? String, !r.isEmpty,
+        if let r = Bundle.main.object(forInfoDictionaryKey: "JarvisRepo") as? String, !r.isEmpty,
            !r.hasPrefix("__") {
             return URL(fileURLWithPath: r)
         }
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("sentient")
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("jarvis")
     }
 
-    static var executable: URL { repo.appendingPathComponent(".venv/bin/sentient") }
+    static var executable: URL { repo.appendingPathComponent(".venv/bin/jarvis") }
     static var logs: URL { home.appendingPathComponent("logs") }
     static var backendLog: URL { logs.appendingPathComponent("backend.log") }
 
@@ -41,10 +41,10 @@ enum Paths {
     }
 }
 
-/// Starts and watches `sentient backend --supervised`.
+/// Starts and watches `jarvis backend --supervised`.
 ///
 /// If something already answers on 127.0.0.1:<port> it is used as is. Otherwise the backend runs as
-/// our child process, so macOS attributes its Full Disk Access / Accessibility use to Sentient.app;
+/// our child process, so macOS attributes its Full Disk Access / Accessibility use to Jarvis.app;
 /// its output goes to <home>/logs/backend.log. It is restarted with backoff if it exits unexpectedly
 /// and terminated when the app quits (with --supervised it also exits by itself if we die).
 @MainActor
@@ -57,7 +57,7 @@ final class Backend {
         var isReady: Bool { if case .ready = self { return true } else { return false } }
     }
 
-    private(set) var state: State = .starting("Starting Sentient…") {
+    private(set) var state: State = .starting("Starting Jarvis…") {
         didSet { if state != oldValue { onChange?(state) } }
     }
     var onChange: ((State) -> Void)?
@@ -88,13 +88,13 @@ final class Backend {
         guard !quitting, !probing, process?.isRunning != true else { return }
         restartWork?.cancel()
         api.port = Paths.port
-        if case .failed = state { state = .starting("Starting Sentient…") }
+        if case .failed = state { state = .starting("Starting Jarvis…") }
         probing = true
         Task {
             let up = await Backend.probe(api)
             probing = false
             if up {
-                log("Using the Sentient backend already running on 127.0.0.1:\(api.port)")
+                log("Using the Jarvis backend already running on 127.0.0.1:\(api.port)")
                 state = .ready(external: true)
                 failuresBeforeReady = 0
             } else {
@@ -107,7 +107,7 @@ final class Backend {
     func retry() {
         failuresBeforeReady = 0
         restartDelay = 1
-        state = .starting("Starting Sentient…")
+        state = .starting("Starting Jarvis…")
         start()
     }
 
@@ -115,7 +115,7 @@ final class Backend {
     func connectionLost() {
         guard !quitting, state.isReady else { return }
         if process?.isRunning == true { return }   // our child is alive (busy); its exit handler covers crashes
-        state = .starting("Reconnecting to Sentient…")
+        state = .starting("Reconnecting to Jarvis…")
         start()
     }
 
@@ -140,22 +140,22 @@ final class Backend {
     private func spawn() {
         let exe = Paths.executable
         guard FileManager.default.isExecutableFile(atPath: exe.path) else {
-            state = .failed(title: "Sentient's engine isn't installed",
+            state = .failed(title: "Jarvis's engine isn't installed",
                             message: "There is no Python environment at \(Paths.repo.path)/.venv.",
                             hint: "cd \(Paths.repo.path) && uv sync")
             return
         }
         try? FileManager.default.createDirectory(at: Paths.logs, withIntermediateDirectories: true)
         openLog()
-        state = .starting(sawReady ? "Restarting Sentient…" : "Starting Sentient…")
+        state = .starting(sawReady ? "Restarting Jarvis…" : "Starting Jarvis…")
 
         let p = Process()
         p.executableURL = exe
         p.arguments = ["backend", "--supervised"]
         p.currentDirectoryURL = Paths.repo
-        var env = ProcessInfo.processInfo.environment     // passes SENTIENT_HOME / SENTIENT_NOW through
+        var env = ProcessInfo.processInfo.environment     // passes JARVIS_HOME / JARVIS_NOW through
         env["PYTHONUNBUFFERED"] = "1"
-        env["SENTIENT_APP"] = "1"        // macOS attributes the engine's permissions to Sentient.app
+        env["JARVIS_APP"] = "1"        // macOS attributes the engine's permissions to Jarvis.app
         env.removeValue(forKey: "TERM_PROGRAM")
         let extra = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
         let path = (env["PATH"] ?? "").split(separator: ":").map(String.init)
@@ -187,7 +187,7 @@ final class Backend {
         do {
             try p.run()
         } catch {
-            state = .failed(title: "Couldn't start Sentient's engine", message: error.localizedDescription,
+            state = .failed(title: "Couldn't start Jarvis's engine", message: error.localizedDescription,
                             hint: "cd \(Paths.repo.path) && uv sync")
             return
         }
@@ -246,7 +246,7 @@ final class Backend {
                 .last(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty && !$0.hasPrefix("===") }) ?? ""
             let hint: String? = (tail.contains("ModuleNotFoundError") || tail.contains("No module named"))
                 ? "cd \(Paths.repo.path) && uv sync" : nil
-            state = .failed(title: "Sentient's engine couldn't start",
+            state = .failed(title: "Jarvis's engine couldn't start",
                             message: lastLine.isEmpty ? "It exited with status \(status)." : lastLine,
                             hint: hint)
             return
@@ -257,7 +257,7 @@ final class Backend {
     private func scheduleRestart(after wasReady: Bool) {
         let delay = restartDelay
         restartDelay = min(restartDelay * 2, 30)
-        state = .starting(wasReady ? "Sentient stopped unexpectedly. Restarting…" : "Starting Sentient…")
+        state = .starting(wasReady ? "Jarvis stopped unexpectedly. Restarting…" : "Starting Jarvis…")
         let work = DispatchWorkItem { [weak self] in self?.start() }
         restartWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
@@ -281,7 +281,7 @@ final class Backend {
     }
 
     private func log(_ message: String) {
-        let line = "=== \(ISO8601DateFormatter().string(from: Date())) Sentient.app: \(message)\n"
+        let line = "=== \(ISO8601DateFormatter().string(from: Date())) Jarvis.app: \(message)\n"
         if let h = logHandle {
             h.write(Data(line.utf8))
         } else {
@@ -318,7 +318,7 @@ final class Backend {
         }
     }
 
-    /// Does a Sentient API answer on the configured port?
+    /// Does a Jarvis API answer on the configured port?
     nonisolated static func probe(_ api: API) async -> Bool {
         do {
             let s: Status = try await api.get("/api/status?full=false", timeout: 2)

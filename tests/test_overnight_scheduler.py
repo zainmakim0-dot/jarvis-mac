@@ -3,8 +3,8 @@ from datetime import datetime
 
 import pytest
 
-from sentient import config, store
-from sentient.overnight import power, scheduler
+from jarvis import config, store
+from jarvis.overnight import power, scheduler
 
 
 def ts(h, mi=0, d=21):
@@ -66,9 +66,9 @@ def test_requires_ac_and_idle(env):
 
 def test_only_once_per_night(env, monkeypatch):
     window("23:00", "06:00")
-    monkeypatch.setenv("SENTIENT_NOW", str(ts(23, 30, d=20)))
+    monkeypatch.setenv("JARVIS_NOW", str(ts(23, 30, d=20)))
     rid = store.start_run("overnight")
-    monkeypatch.setenv("SENTIENT_NOW", str(ts(1, d=21)))
+    monkeypatch.setenv("JARVIS_NOW", str(ts(1, d=21)))
     store.finish_run(rid, "stopped", {})
     assert scheduler.should_run(ts(2, d=21))[0]          # a stopped run can resume
     rid = store.start_run("overnight")
@@ -79,7 +79,7 @@ def test_only_once_per_night(env, monkeypatch):
 
 
 def test_daemon_loop_runs_and_stops(env, monkeypatch):
-    from sentient.overnight import pipeline
+    from jarvis.overnight import pipeline
     window("00:00", "00:00")  # always inside
     calls = []
 
@@ -99,9 +99,9 @@ def test_daemon_loop_runs_and_stops(env, monkeypatch):
 
 
 def test_daemon_loop_waits_and_exits_on_terminate(env, monkeypatch):
-    from sentient.overnight import pipeline
+    from jarvis.overnight import pipeline
     window("00:30", "06:30")
-    monkeypatch.setenv("SENTIENT_NOW", str(ts(12)))
+    monkeypatch.setenv("JARVIS_NOW", str(ts(12)))
     monkeypatch.setattr(pipeline, "run_overnight", lambda **k: pytest.fail("should not run"))
     term = threading.Event()
     term.set()
@@ -121,8 +121,8 @@ def test_stopwatch_unplugged(env):
 
 
 def test_pause_blocks_scheduled_runs_but_not_forced(env, monkeypatch):
-    from sentient.overnight import pipeline
-    from sentient.server import pause
+    from jarvis.overnight import pipeline
+    from jarvis.server import pause
     window("00:00", "00:00")  # always inside
     assert scheduler.should_run()[0]
     pause.set_paused(True, by="test")
@@ -135,8 +135,8 @@ def test_pause_blocks_scheduled_runs_but_not_forced(env, monkeypatch):
 
 
 def test_pause_mid_run_stops_pipeline(env, monkeypatch):
-    from sentient.overnight import pipeline
-    from sentient.server import pause
+    from jarvis.overnight import pipeline
+    from jarvis.server import pause
     window("00:00", "00:00")
     seen = []
 

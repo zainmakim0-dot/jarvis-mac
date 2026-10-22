@@ -1,5 +1,5 @@
-from sentient import models, store
-from sentient.intel import briefing, sidekick
+from jarvis import models, store
+from jarvis.intel import briefing, sidekick
 from test_intel_kb import kb  # noqa: F401
 
 

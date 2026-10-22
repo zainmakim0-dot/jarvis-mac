@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from sentient import config, models, store
-from sentient.intel import prep
+from jarvis import config, models, store
+from jarvis.intel import prep
 from test_intel_kb import at, kb  # noqa: F401
 
 
@@ -104,7 +104,7 @@ def test_md_to_html():
 
 
 def test_upgrade_briefs(kb, fake_llm):
-    from sentient.intel import sidekick
+    from jarvis.intel import sidekick
     sidekick.run_detectors(llm=False)
     fake_llm.reply = lambda m, role, system, json: '{"summary": "LLM summary here.", "agenda": ["One", "Two"]}'
     assert prep.upgrade_briefs() == 1

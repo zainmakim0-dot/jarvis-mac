@@ -2,12 +2,12 @@ import json
 
 import pytest
 
-from sentient import connectors, store
-from sentient.connectors import calendar as cal_mod
-from sentient.connectors import notes as notes_mod
-from sentient.connectors._util import ScriptError
-from sentient.connectors.calendar import CalendarConnector
-from sentient.connectors.notes import NotesConnector
+from jarvis import connectors, store
+from jarvis.connectors import calendar as cal_mod
+from jarvis.connectors import notes as notes_mod
+from jarvis.connectors._util import ScriptError
+from jarvis.connectors.calendar import CalendarConnector
+from jarvis.connectors.notes import NotesConnector
 
 from test_connectors_fixtures import NOW
 
@@ -74,7 +74,7 @@ def test_notes_denied_and_timeout_reasons():
 
 def test_run_jxa_classifies_errors(monkeypatch):
     import subprocess
-    from sentient.connectors import _util
+    from jarvis.connectors import _util
 
     class P:
         returncode, stdout = 1, ""
@@ -93,7 +93,7 @@ def test_run_jxa_classifies_errors(monkeypatch):
 
 
 def test_notes_ingest_end_to_end(monkeypatch):
-    monkeypatch.setenv("SENTIENT_NOW", str(NOW))
+    monkeypatch.setenv("JARVIS_NOW", str(NOW))
     monkeypatch.setattr(notes_mod, "RUNNER", FakeNotes(NOTES))
     r = connectors.ingest(["notes"])
     assert r["notes"]["status"] == "ok" and r["notes"]["new"] == 2
@@ -137,7 +137,7 @@ def test_calendar_items():
 
 
 def test_calendar_window(monkeypatch):
-    monkeypatch.setenv("SENTIENT_NOW", str(NOW))
+    monkeypatch.setenv("JARVIS_NOW", str(NOW))
     seen = []
     c = CalendarConnector(source=lambda s, e: seen.append((s, e)) or [])
     list(c.fetch(None, NOW - 180 * 86400))
@@ -160,7 +160,7 @@ def test_calendar_eventkit_denied_falls_back_reason(monkeypatch):
 
 
 def test_calendar_ingest_end_to_end(monkeypatch):
-    monkeypatch.setenv("SENTIENT_NOW", str(NOW))
+    monkeypatch.setenv("JARVIS_NOW", str(NOW))
     monkeypatch.setattr(cal_mod, "SOURCE", lambda s, e: EVENTS)
     r = connectors.ingest(["calendar"])
     assert r["calendar"]["status"] == "ok" and r["calendar"]["new"] == 3

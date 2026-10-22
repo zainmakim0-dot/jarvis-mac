@@ -69,7 +69,7 @@ final class AppModel {
     @ObservationIgnored var onStatusChange: (() -> Void)?
     @ObservationIgnored var onClosePanel: (() -> Void)?
 
-    var backendState: Backend.State = .starting("Starting Sentient…")
+    var backendState: Backend.State = .starting("Starting Jarvis…")
 
     // Navigation
     var section: PanelSection = .today
@@ -437,13 +437,13 @@ final class AppModel {
                     let r: CardActionResult = try await api.post("/api/cards/\(card.id)/actions/\(index)", timeout: 30)
                     if let tid = r.task_id {
                         cardStarted[card.id] = tid
-                        flash("Started “\(action.label ?? "task")”. Sentient will ask before anything is submitted.",
+                        flash("Started “\(action.label ?? "task")”. Jarvis will ask before anything is submitted.",
                               symbol: "sparkles", section: .tasks)
                     }
                     invalidate("tasks", "status")
                 } catch {
                     if let e = error as? APIError, !e.isCancelled {
-                        errors["today"] = e.isConnection ? "Sentient isn't reachable right now." : e.message
+                        errors["today"] = e.isConnection ? "Jarvis isn't reachable right now." : e.message
                     }
                 }
             }
@@ -515,7 +515,7 @@ final class AppModel {
             } catch let e as APIError where e.isCancelled {
                 update(id) { $0.cancelled = true; $0.finished = Date() }
             } catch {
-                let msg = (error as? APIError).map { $0.isConnection ? "Sentient isn't reachable right now. Try again in a moment." : $0.message }
+                let msg = (error as? APIError).map { $0.isConnection ? "Jarvis isn't reachable right now. Try again in a moment." : $0.message }
                     ?? error.localizedDescription
                 update(id) { $0.error = msg; $0.finished = Date() }
             }
@@ -546,13 +546,13 @@ final class AppModel {
                 taskDetails[t.id] = t
                 if let i = tasks?.firstIndex(where: { $0.id == t.id }) { var m = t; m.steps = nil; tasks?[i] = m }
                 notifier?.clearApproval(task.id)
-                flash(approved ? (task.pending?.type == "question" ? "Answer sent" : "Approved. Sentient is carrying on.")
+                flash(approved ? (task.pending?.type == "question" ? "Answer sent" : "Approved. Jarvis is carrying on.")
                                : "Rejected. Nothing was submitted.",
                       symbol: approved ? "checkmark.circle.fill" : "hand.raised.fill")
                 invalidate("tasks", "status")
             } catch {
                 if let e = error as? APIError, !e.isCancelled {
-                    errors["task-\(task.id)"] = e.isConnection ? "Sentient isn't reachable right now." : e.message
+                    errors["task-\(task.id)"] = e.isConnection ? "Jarvis isn't reachable right now." : e.message
                 }
             }
         }
@@ -600,7 +600,7 @@ final class AppModel {
             invalidate("status")
             return true
         } catch {
-            if let e = error as? APIError { errors[area] = e.isConnection ? "Sentient isn't reachable right now." : e.message }
+            if let e = error as? APIError { errors[area] = e.isConnection ? "Jarvis isn't reachable right now." : e.message }
             return false
         }
     }
@@ -620,11 +620,11 @@ final class AppModel {
             do {
                 runCurrent = try await api.post("/api/overnight/run", timeout: 20)
                 errors["run"] = nil
-                flash("Overnight run started. Sentient is reading and preparing now.", symbol: "moon.stars.fill")
+                flash("Overnight run started. Jarvis is reading and preparing now.", symbol: "moon.stars.fill")
                 await refreshStatus()
                 onStatusChange?()
             } catch {
-                if let e = error as? APIError { errors["run"] = e.isConnection ? "Sentient isn't reachable right now." : e.message }
+                if let e = error as? APIError { errors["run"] = e.isConnection ? "Jarvis isn't reachable right now." : e.message }
             }
         }
     }
@@ -727,7 +727,7 @@ final class AppModel {
         }
     }
 
-    /// Loads the synthetic demo persona and builds its knowledge base — what `sentient demo` does,
+    /// Loads the synthetic demo persona and builds its knowledge base — what `jarvis demo` does,
     /// but through the API so progress shows up live in the panel.
     func runDemo() {
         demoStarting = true
@@ -780,7 +780,7 @@ enum SafeOpen {
     static let documents: Set<String> = ["pdf", "txt", "md", "markdown", "csv", "tsv", "rtf", "json", "png", "jpg",
                                          "jpeg", "gif", "heic", "webp", "tiff", "doc", "docx", "xls", "xlsx",
                                          "ppt", "pptx", "pages", "numbers", "key", "ics", "eml", "emlx"]
-    /// HTML can run script in the browser, so only Sentient's own generated files (itineraries, reports).
+    /// HTML can run script in the browser, so only Jarvis's own generated files (itineraries, reports).
     static let ownDocuments: Set<String> = ["html", "htm"]
 
     static func allows(_ url: URL) -> Bool {

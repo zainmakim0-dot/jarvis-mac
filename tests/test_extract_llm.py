@@ -2,8 +2,8 @@
 import json
 from datetime import datetime
 
-from sentient import models, store
-from sentient.intel import extract as X
+from jarvis import models, store
+from jarvis.intel import extract as X
 
 TS = datetime(2026, 9, 11, 20, 31).timestamp()
 

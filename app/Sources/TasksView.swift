@@ -18,7 +18,7 @@ struct TasksView: View {
                     if tasks.isEmpty {
                         EmptyState(symbol: "cursorarrow.motionlines",
                                    title: "Nothing in progress",
-                                   message: "Sentient can fill in forms, cancel subscriptions, book a hotel or work a Mac app, with its own cursor in its own window. It always stops and asks before anything is submitted, paid, booked or sent.",
+                                   message: "Jarvis can fill in forms, cancel subscriptions, book a hotel or work a Mac app, with its own cursor in its own window. It always stops and asks before anything is submitted, paid, booked or sent.",
                                    buttonTitle: "New Task", buttonSymbol: "plus",
                                    action: { model.push(.newTask) })
                             .card(padding: 4)
@@ -72,7 +72,7 @@ struct TasksView: View {
     private var subtitle: String {
         let a = model.approvalsCount, r = model.status?.counts?.tasks_active ?? 0
         if a > 0 { return a == 1 ? "One step needs your OK" : "\(a) steps need your OK" }
-        if r > 0 { return "Sentient is working in its own window" }
+        if r > 0 { return "Jarvis is working in its own window" }
         return "Nothing is submitted without your approval"
     }
 }
@@ -159,7 +159,7 @@ struct ApprovalCard: View {
 
     @ViewBuilder
     private var questionBody: some View {
-        Text(pending.question ?? pending.reason ?? "Sentient needs an answer to continue.")
+        Text(pending.question ?? pending.reason ?? "Jarvis needs an answer to continue.")
             .font(.body13)
             .fixedSize(horizontal: false, vertical: true)
         if let path = pending.screenshot { ScreenshotThumb(path: path, title: task.title ?? "Screenshot") }
@@ -221,7 +221,7 @@ struct ApprovalCard: View {
     @ViewBuilder
     private var noteField: some View {
         if showNote {
-            PanelTextField(placeholder: "Note for Sentient (optional)", text: $note)
+            PanelTextField(placeholder: "Note for Jarvis (optional)", text: $note)
         }
     }
 

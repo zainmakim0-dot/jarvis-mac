@@ -7,22 +7,22 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from sentient import config, db, store
-from sentient.server import app as appmod
+from jarvis import config, db, store
+from jarvis.server import app as appmod
 
-H = {"X-Sentient": "1"}
+H = {"X-Jarvis": "1"}
 
 
 @pytest.fixture
 def client(monkeypatch):
     # Keep /api/status off the network and away from launchctl / TCC checks.
-    from sentient import connectors, models
+    from jarvis import connectors, models
     monkeypatch.setattr(models, "available", lambda role: (True, f"test:{role}"))
     monkeypatch.setattr(connectors, "permissions", lambda: [
         {"key": "full_disk_access", "name": "Full Disk Access", "ok": True, "detail": "", "settings_url": "x-apple.systempreferences:x"},
         {"key": "accessibility", "name": "Accessibility", "ok": False, "detail": "Not granted", "settings_url": "x-apple.systempreferences:y"},
     ])
-    from sentient.overnight import launchd
+    from jarvis.overnight import launchd
     monkeypatch.setattr(launchd, "status", lambda: {"installed": False, "loaded": False})
     db.get()  # create the database up front: two threads creating a brand-new WAL db at once can race
     with TestClient(appmod.create_app(8777), base_url="http://127.0.0.1:8777") as c:
@@ -57,17 +57,17 @@ def test_cross_origin_is_refused(client):
     assert r.status_code == 403
 
 
-def test_unsafe_methods_need_x_sentient(client):
+def test_unsafe_methods_need_x_jarvis(client):
     for method, path in [("post", "/api/ask"), ("put", "/api/profile"), ("patch", "/api/settings"),
                          ("delete", "/api/profile/x"), ("post", "/api/draft"), ("put", "/api/voice/notes")]:
         r = getattr(client, method)(path) if method == "delete" else getattr(client, method)(path, json={})
         assert r.status_code == 403, (method, path)
-        assert r.json()["error"] == "Missing X-Sentient header"
+        assert r.json()["error"] == "Missing X-Jarvis header"
 
 
 def test_security_headers_and_index(client):
     r = client.get("/")
-    assert r.status_code == 200 and r.json()["name"] == "Sentient"   # an API, not a web page
+    assert r.status_code == 200 and r.json()["name"] == "Jarvis"   # an API, not a web page
     assert "default-src 'self'" in r.headers["content-security-policy"]
     assert r.headers["x-frame-options"] == "DENY"
     assert client.get("/static/app.js").status_code == 404
@@ -103,7 +103,7 @@ def test_status(client):
 
 
 def test_status_degrades_when_permissions_module_missing(client, monkeypatch):
-    from sentient import connectors
+    from jarvis import connectors
 
     def boom():
         raise ImportError("no permissions")
@@ -142,7 +142,7 @@ def test_cards_list_and_status(client):
 
 
 def test_card_actions(client, monkeypatch):
-    from sentient.agent import runner
+    from jarvis.agent import runner
     started = []
     monkeypatch.setattr(runner, "start_task", lambda tid: started.append(tid))
     cid = _card()
@@ -152,7 +152,7 @@ def test_card_actions(client, monkeypatch):
     assert t["kind"] == "cancel_subscription" and t["card_id"] == cid
     r = client.post(f"/api/cards/{cid}/actions/2", headers=H).json()
     assert r["type"] == "open" and "Renews" in r["body_md"]
-    import sentient.intel.ask as askmod
+    import jarvis.intel.ask as askmod
     monkeypatch.setattr(askmod, "ask", lambda q, k=8: {"answer": f"About {q} [1]", "citations": []})
     r = client.post(f"/api/cards/{cid}/actions/3", headers=H).json()
     assert r["type"] == "ask" and "How much is Netflix?" in r["result"]["answer"]
@@ -162,7 +162,7 @@ def test_card_actions(client, monkeypatch):
 
 
 def test_card_task_action_503_when_agent_missing(client, monkeypatch):
-    monkeypatch.setitem(sys.modules, "sentient.agent.runner", None)
+    monkeypatch.setitem(sys.modules, "jarvis.agent.runner", None)
     cid = _card()
     r = client.post(f"/api/cards/{cid}/actions/0", headers=H)
     assert r.status_code == 503 and "not available" in r.json()["error"]
@@ -172,7 +172,7 @@ def test_card_task_action_503_when_agent_missing(client, monkeypatch):
 
 def test_search(client, monkeypatch):
     iid, _ = store.upsert_item(store.Item("demo", "e1", "email", "Flight to Lisbon", "TP1351 departs 08:10 " * 40, config.now()))
-    import sentient.intel.search as smod
+    import jarvis.intel.search as smod
     monkeypatch.setattr(smod, "search", lambda q, k=10: [{"item": store.get_item(iid), "score": 1.0, "snippet": "TP1351", "chunk_id": None}])
     r = client.get("/api/search?q=lisbon").json()
     assert r["hits"][0]["item"]["id"] == iid and len(r["hits"][0]["item"]["body"]) <= 300
@@ -180,13 +180,13 @@ def test_search(client, monkeypatch):
 
 
 def test_search_503_when_intel_missing(client, monkeypatch):
-    monkeypatch.setitem(sys.modules, "sentient.intel.search", None)
+    monkeypatch.setitem(sys.modules, "jarvis.intel.search", None)
     r = client.get("/api/search?q=x")
     assert r.status_code == 503 and r.json()["error"] == "Search is not available yet"
 
 
 def test_ask(client, monkeypatch):
-    import sentient.intel.ask as askmod
+    import jarvis.intel.ask as askmod
     monkeypatch.setattr(askmod, "ask", lambda q, k=8: {"answer": "Friday [1]", "citations": [{"n": 1, "item_id": 3}]})
     r = client.post("/api/ask", json={"question": "When?"}, headers=H).json()
     assert r == {"question": "When?", "answer": "Friday [1]", "citations": [{"n": 1, "item_id": 3}]}
@@ -195,8 +195,8 @@ def test_ask(client, monkeypatch):
 
 
 def test_ask_503_when_model_unavailable(client, monkeypatch):
-    import sentient.intel.ask as askmod
-    from sentient.models import ModelUnavailable
+    import jarvis.intel.ask as askmod
+    from jarvis.models import ModelUnavailable
 
     def down(q, k=8):
         raise ModelUnavailable("Ollama isn't running")
@@ -206,7 +206,7 @@ def test_ask_503_when_model_unavailable(client, monkeypatch):
 
 
 def test_ask_503_when_module_missing(client, monkeypatch):
-    monkeypatch.setitem(sys.modules, "sentient.intel.ask", None)
+    monkeypatch.setitem(sys.modules, "jarvis.intel.ask", None)
     assert client.post("/api/ask", json={"question": "hi"}, headers=H).status_code == 503
 
 
@@ -242,7 +242,7 @@ def test_tasks_list_get_and_screenshots(client):
 
 
 def test_new_task(client, monkeypatch):
-    from sentient.agent import runner
+    from jarvis.agent import runner
     started = []
     monkeypatch.setattr(runner, "start_task", lambda tid: started.append(tid))
     r = client.post("/api/tasks", json={"kind": "custom", "params": {"goal": "Find a train", "url": ""}}, headers=H)
@@ -256,7 +256,7 @@ def test_new_task(client, monkeypatch):
 
 
 def test_approve_and_cancel(client, monkeypatch):
-    from sentient.agent import runner
+    from jarvis.agent import runner
     calls = []
 
     def approve(task_id, approved, note=None, resume=True):
@@ -278,7 +278,7 @@ def test_approve_and_cancel(client, monkeypatch):
 
 
 def test_approve_503_when_agent_missing(client, monkeypatch):
-    monkeypatch.setitem(sys.modules, "sentient.agent.runner", None)
+    monkeypatch.setitem(sys.modules, "jarvis.agent.runner", None)
     tid = store.create_task("fill_form", "Fill", {}, status="awaiting_approval")
     assert client.post(f"/api/tasks/{tid}/approve", json={"approved": True}, headers=H).status_code == 503
 
@@ -289,7 +289,7 @@ def test_workflows(client):
 
 
 def test_workflows_503_when_missing(client, monkeypatch):
-    monkeypatch.setitem(sys.modules, "sentient.agent.workflows", None)
+    monkeypatch.setitem(sys.modules, "jarvis.agent.workflows", None)
     r = client.get("/api/workflows")
     assert r.status_code == 503 and r.json()["error"] == "Workflows is not available yet"
 
@@ -353,7 +353,7 @@ def test_settings_validation(client, patch, msg):
 # ---------------------------------------------------------------- overnight, pause, runs, activity
 
 def test_overnight_run_lifecycle(client, monkeypatch):
-    import sentient.overnight.pipeline as pl
+    import jarvis.overnight.pipeline as pl
 
     def fake_run(force=False, progress=None, should_stop=None):
         assert force is True
@@ -380,7 +380,7 @@ def test_overnight_run_lifecycle(client, monkeypatch):
 
 def test_overnight_run_conflict_and_stop(client, monkeypatch):
     import threading
-    import sentient.overnight.pipeline as pl
+    import jarvis.overnight.pipeline as pl
     gate = threading.Event()
 
     def slow(force=False, progress=None, should_stop=None):
@@ -399,7 +399,7 @@ def test_overnight_run_conflict_and_stop(client, monkeypatch):
 
 
 def test_overnight_run_503_when_pipeline_missing(client, monkeypatch):
-    monkeypatch.setitem(sys.modules, "sentient.overnight.pipeline", None)
+    monkeypatch.setitem(sys.modules, "jarvis.overnight.pipeline", None)
     r = client.post("/api/overnight/run", headers=H)
     assert r.status_code == 503 and "overnight pipeline" in r.json()["error"]
 
@@ -416,7 +416,7 @@ def test_pause_flag(client):
 
 
 def test_launch_agent_toggle(client, monkeypatch):
-    from sentient.overnight import launchd
+    from jarvis.overnight import launchd
     monkeypatch.setattr(launchd, "install", lambda: {"installed": True})
     monkeypatch.setattr(launchd, "uninstall", lambda: {"installed": False})
     r = client.post("/api/overnight/agent", json={"installed": True}, headers=H).json()

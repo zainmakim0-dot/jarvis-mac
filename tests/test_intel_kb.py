@@ -8,7 +8,7 @@ from datetime import datetime
 
 import pytest
 
-from sentient import store
+from jarvis import store
 
 NOW = datetime(2026, 10, 21, 9, 0).timestamp()
 
@@ -139,7 +139,7 @@ def build_kb() -> dict:
     put("friend", email("x2", "Dinner Saturday?", "Hey! Are you free for dinner Saturday? — Priya",
                         at(2026, 10, 20, 21), "Priya Shah <priya@gmail.com>", ["alex@northwind.io"]))
     # mark everything as extracted (the extractor is someone else's; we only need its output)
-    from sentient import db
+    from jarvis import db
     db.get().execute("UPDATE items SET extracted_at=?", (NOW,))
     db.get().commit()
     return ids
@@ -147,9 +147,9 @@ def build_kb() -> dict:
 
 @pytest.fixture
 def kb(monkeypatch, fake_llm):
-    monkeypatch.setenv("SENTIENT_NOW", str(NOW))
+    monkeypatch.setenv("JARVIS_NOW", str(NOW))
     ids = build_kb()
-    from sentient.intel import index
+    from jarvis.intel import index
     index.index_pending()
     return ids
 

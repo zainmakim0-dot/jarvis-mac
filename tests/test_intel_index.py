@@ -1,7 +1,7 @@
 import numpy as np
 
-from sentient import db, models, store
-from sentient.intel import index, search
+from jarvis import db, models, store
+from jarvis.intel import index, search
 from test_intel_kb import NOW, at, email
 
 
@@ -54,7 +54,7 @@ def test_chunk_header_formats():
 
 
 def test_index_pending_and_reembed(fake_llm, monkeypatch):
-    monkeypatch.setenv("SENTIENT_NOW", str(NOW))
+    monkeypatch.setenv("JARVIS_NOW", str(NOW))
     a, _ = store.upsert_item(email("a", "Hello", "Body one. " * 300, at(2026, 10, 1), "X <x@x.com>"))
     b, _ = store.upsert_item(email("b", "Other", "short", at(2026, 10, 2), "Y <y@y.com>"))
     assert index.pending_count() == 2

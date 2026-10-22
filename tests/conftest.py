@@ -2,13 +2,13 @@ import os
 
 import pytest
 
-from sentient import db, models
+from jarvis import db, models
 
 
 @pytest.fixture(autouse=True)
-def sentient_home(tmp_path, monkeypatch):
-    """Every test gets an empty Sentient home and database."""
-    monkeypatch.setenv("SENTIENT_HOME", str(tmp_path / "home"))
+def jarvis_home(tmp_path, monkeypatch):
+    """Every test gets an empty Jarvis home and database."""
+    monkeypatch.setenv("JARVIS_HOME", str(tmp_path / "home"))
     db.reset_thread_connection()
     yield tmp_path / "home"
     db.reset_thread_connection()
@@ -37,4 +37,4 @@ def fake_llm():
 
 
 def live() -> bool:
-    return os.environ.get("SENTIENT_LIVE") == "1"
+    return os.environ.get("JARVIS_LIVE") == "1"

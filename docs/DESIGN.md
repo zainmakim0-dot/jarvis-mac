@@ -1,4 +1,4 @@
-# Sentient — design
+# Jarvis — design
 
 A private intelligence layer for macOS. It reads your digital life **on-device**, builds a
 personal knowledge base overnight while the Mac is charging, surfaces things worth your
@@ -22,7 +22,7 @@ always stopping for your approval before anything consequential.
 ## Layout and ownership
 
 ```
-sentient/
+jarvis/
   config.py  db.py  store.py  models.py  cli.py     core (done) — shared contracts below
   connectors/   A  read sources → store.Item; permissions checklist; ingest()
   demo/         B  synthetic persona dataset (+ connectors/demo.py)
@@ -30,7 +30,7 @@ sentient/
   overnight/    B  pipeline, scheduler (power/idle/window), launchd
   agent/        C  computer use: runner, web + desktop executors, virtual cursor, workflows, policy
   server/       D  local JSON API (app.py) + headless backend process (backend.py)
-  app/          F  native SwiftUI menu bar app (Sentient.app): the whole user interface
+  app/          F  native SwiftUI menu bar app (Jarvis.app): the whole user interface
   doubletap/    E  Double Tap: hotkey → read context → draft in your voice → insert
 tests/          each owner adds tests/test_<area>_*.py; conftest gives a tmp home + fake_llm
 ```
@@ -41,7 +41,7 @@ additive (new helper functions), never change existing signatures.
 
 ## Core contracts (already implemented)
 
-- `config.home()` data dir (env `SENTIENT_HOME`), `config.now()` (env `SENTIENT_NOW`),
+- `config.home()` data dir (env `JARVIS_HOME`), `config.now()` (env `JARVIS_NOW`),
   `config.load_settings()/save_settings(patch)`, `config.artifacts_dir()`.
 - `db.get()` per-thread sqlite connection. Schema in `db.py` — read it.
 - `store.Item(source, ext_id, kind, title, body, ts, author, participants, url, meta)`;
@@ -58,7 +58,7 @@ additive (new helper functions), never change existing signatures.
 
 ## A — connectors
 
-`sentient/connectors/__init__.py` is written (core): `Connector` base, `UnavailableConnector`,
+`jarvis/connectors/__init__.py` is written (core): `Connector` base, `UnavailableConnector`,
 `registry()` (imports `connectors/<name>.py` → class in `MODULES`; import failure → unavailable),
 `ingest(names, progress, should_stop)`, and `permissions()` → `connectors.permissions.checklist()`.
 A writes `mail.py messages.py notes.py calendar.py files.py screenshots.py permissions.py`;
@@ -141,7 +141,7 @@ def run_overnight(force=False, progress=None, should_stop=None) -> dict  # the r
 # overnight/power.py   on_ac_power() -> bool, idle_seconds() -> float, battery() -> dict
 # overnight/scheduler.py  should_run(now=None) -> (bool, reason); daemon_loop()
     # daemon also stops a running pipeline if the user comes back / unplugs (should_stop)
-# overnight/launchd.py  install() / uninstall() / status() -> dict  (~/Library/LaunchAgents/com.sentient.daemon.plist)
+# overnight/launchd.py  install() / uninstall() / status() -> dict  (~/Library/LaunchAgents/com.jarvis.daemon.plist)
 ```
 
 Extraction `data` shapes (UI and agent rely on them):
@@ -165,7 +165,7 @@ Card kinds and `actions` (`[{label, type: "task"|"open"|"dismiss"|"ask", task?: 
 - `task` — commitments you made that are due soon.
 - `digest` — anything else important (bills due, deliveries, docs waiting for signature).
 
-Demo persona (`sentient/demo/`, `connectors/demo.py` `DemoConnector(name="demo")`): one
+Demo persona (`jarvis/demo/`, `connectors/demo.py` `DemoConnector(name="demo")`): one
 coherent, realistic person (~150–250 items) generated **relative to `config.now()`** so it is
 always "current": emails (incl. subscription renewals with prices, a price increase, flight +
 hotel confirmations for a trip next week, receipts from a past business trip, meeting threads,
@@ -246,12 +246,12 @@ workflow), **Knowledge** (sources with status/counts/last run, permissions check
 links, overnight schedule + "Run now", activity log), **Profile** (form-fill facts),
 **Settings** (models, cloud toggle with an honest privacy note, overnight window, folders).
 `server/menubar.py`: NSStatusItem showing the open-card / pending-approval count, menu with
-"Open Sentient", "Run overnight now", "Pause".
+"Open Jarvis", "Run overnight now", "Pause".
 
 ## E — Double Tap (instant replies in your voice)
 
 Tap the hotkey twice (default: right ⌥, `settings.doubletap`) in any text field — a Mail reply,
-Messages, Slack, a web textarea — and Sentient drafts the reply *you* would write, using the
+Messages, Slack, a web textarea — and Jarvis drafts the reply *you* would write, using the
 conversation on screen plus your history with that person, then puts it at your cursor.
 
 ```python
@@ -294,7 +294,7 @@ def insert(text, context) -> str    # AX set AXSelectedText on the focused eleme
 # doubletap/app.py
 def attach() -> object               # wire hotkey → capture → draft (background thread) → panel/insert
                                      # into an already-running NSApplication (the menu bar app calls it)
-def main() -> None                   # `sentient doubletap`: standalone accessory app
+def main() -> None                   # `jarvis doubletap`: standalone accessory app
 ```
 
 Server (D): `POST /api/draft {thread, recipient?, kind?, instructions?, field_text?}` → draft_reply
@@ -310,17 +310,17 @@ Nothing typed is sent anywhere; drafts are never sent automatically — you pres
 ## F — the menu bar app (replaces the browser dashboard)
 
 The user interface is a native menu bar extra (`app/`, SwiftUI, `swiftc` via `app/build.sh` →
-`~/Applications/Sentient.app`, `LSUIElement`, bundle id `local.sentient`). There is no web UI.
+`~/Applications/Jarvis.app`, `LSUIElement`, bundle id `local.jarvis`). There is no web UI.
 
-- **Engine supervision**: the app spawns `<repo>/.venv/bin/sentient backend --supervised` (repo path
-  baked into Info.plist `SentientRepo`, env `SENTIENT_APP=1`), waits for `READY 127.0.0.1:<port>`,
+- **Engine supervision**: the app spawns `<repo>/.venv/bin/jarvis backend --supervised` (repo path
+  baked into Info.plist `JarvisRepo`, env `JARVIS_APP=1`), waits for `READY 127.0.0.1:<port>`,
   restarts it with backoff, and SIGTERMs it on quit. Because the engine is the app's child, macOS
-  attributes Full Disk Access / Accessibility / Screen Recording to Sentient.app. `server/backend.py`
+  attributes Full Disk Access / Accessibility / Screen Recording to Jarvis.app. `server/backend.py`
   hosts the API (uvicorn thread), the overnight scheduler (`daemon_loop` thread) and Double Tap (AppKit
   run loop), and exits if its parent goes away.
 - **Panel**: NSPopover from the status item (400×600): Today, Ask, Tasks, Settings; right-click menu
   for Run overnight now / Pause / Double Tap / Open at Login / Quit. Badge = approvals, then new cards
   (`/api/status` → `counts.approvals`, `counts.cards_new`). Notifications for new approvals and the
   morning "prepared N things".
-- The section-D API above is the contract between the app and the engine (Host + `X-Sentient` guards
-  unchanged). `sentient serve` runs the API alone for development.
+- The section-D API above is the contract between the app and the engine (Host + `X-Jarvis` guards
+  unchanged). `jarvis serve` runs the API alone for development.

@@ -8,9 +8,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent / "fixtures" / "agent_site"))
 from agent_site import Site  # noqa: E402
 
-from sentient import config  # noqa: E402
-from sentient.agent.executor import ActionError, ExecutorError  # noqa: E402
-from sentient.agent.web import WebExecutor  # noqa: E402
+from jarvis import config  # noqa: E402
+from jarvis.agent.executor import ActionError, ExecutorError  # noqa: E402
+from jarvis.agent.web import WebExecutor  # noqa: E402
 
 
 @pytest.fixture
@@ -79,24 +79,24 @@ def test_kind_mismatches_are_action_errors(web, site):
 def test_cursor_is_injected_and_survives_navigation(web, site):
     page = web.page
     web.act({"type": "goto", "url": site.url("/signup")}, None)
-    assert page.evaluate("() => typeof window.__sentientCursor") == "object"
-    assert page.evaluate("() => !!document.querySelector('sentient-cursor')")
-    host_style = page.evaluate("() => getComputedStyle(document.querySelector('sentient-cursor')).pointerEvents")
+    assert page.evaluate("() => typeof window.__jarvisCursor") == "object"
+    assert page.evaluate("() => !!document.querySelector('jarvis-cursor')")
+    host_style = page.evaluate("() => getComputedStyle(document.querySelector('jarvis-cursor')).pointerEvents")
     assert host_style == "none"
     _, els = web.observe()
     ref = next(r for r, e in els.items() if e["name"] == "Email address")
     web.act({"type": "type", "ref": ref, "text": "ada@lovelace.dev"}, els[ref])
-    pos = page.evaluate("() => window.__sentientCursor.position()")
-    box = page.locator(f'[data-sentient-ref="{ref}"]').bounding_box()
+    pos = page.evaluate("() => window.__jarvisCursor.position()")
+    box = page.locator(f'[data-jarvis-ref="{ref}"]').bounding_box()
     assert box["x"] <= pos["x"] <= box["x"] + box["width"] and box["y"] <= pos["y"] <= box["y"] + box["height"]
     web.act({"type": "goto", "url": site.url("/hotel")}, None)          # new document: cursor re-created...
-    assert page.evaluate("() => !!document.querySelector('sentient-cursor')")
-    pos2 = page.evaluate("() => window.__sentientCursor.position()")
+    assert page.evaluate("() => !!document.querySelector('jarvis-cursor')")
+    pos2 = page.evaluate("() => window.__jarvisCursor.position()")
     assert abs(pos2["x"] - pos["x"]) < 1 and abs(pos2["y"] - pos["y"]) < 1   # ...where it was (sessionStorage)
     # the cursor is not an element the agent sees, and glide resolves
     text, _ = web.observe()
-    assert "sentient-cursor" not in text
-    assert page.evaluate("() => window.__sentientCursor.glide(10, 10, 'Testing', 120)") is True
+    assert "jarvis-cursor" not in text
+    assert page.evaluate("() => window.__jarvisCursor.glide(10, 10, 'Testing', 120)") is True
 
 
 def test_cursor_respects_reduced_motion(web, site):
@@ -105,12 +105,12 @@ def test_cursor_respects_reduced_motion(web, site):
     web.act({"type": "goto", "url": site.url("/signup")}, None)
     import time
     t = time.time()
-    page.evaluate("() => window.__sentientCursor.glide(400, 300, 'x', 2000)")
+    page.evaluate("() => window.__jarvisCursor.glide(400, 300, 'x', 2000)")
     assert time.time() - t < 1.0                                        # jumps instead of a 2 s glide
 
 
 def test_navigation_guard_in_the_browser(web, site):
-    dash = Site().start()                                               # stands in for Sentient's dashboard
+    dash = Site().start()                                               # stands in for Jarvis's dashboard
     try:
         config.save_settings({"server": {"port": dash._srv.server_address[1]}})
         for bad in ("file:///etc/passwd", "javascript:alert(1)", "data:text/html,hi", "chrome://version",
@@ -123,20 +123,20 @@ def test_navigation_guard_in_the_browser(web, site):
         _, els = web.observe()
         go = next(e for e in els.values() if e["name"] == "Go there")
         note = web.act({"type": "click", "ref": go["ref"]}, go)
-        assert "Sentient blocked" in note and "dashboard" in note
+        assert "Jarvis blocked" in note and "dashboard" in note
         assert web.page.url.startswith(site.url("/link"))
         # ...or opens it in a new tab
         _, els = web.observe()
         pop = next(e for e in els.values() if e["name"] == "Go there in a new tab")
         note = web.act({"type": "click", "ref": pop["ref"]}, pop)
-        assert "Sentient blocked" in note
+        assert "Jarvis blocked" in note
         assert web.page.url.startswith(site.url("/link")) and len(web.ctx.pages) == 1
         # ...or fetch()es it in the background
         _, els = web.observe()
         b = next(e for e in els.values() if e["name"] == "Send beacon")
         web.act({"type": "click", "ref": b["ref"]}, b)
         # a redirect into the local network from an allowed page
-        with pytest.raises(ActionError, match="Sentient blocked .*dashboard"):
+        with pytest.raises(ActionError, match="Jarvis blocked .*dashboard"):
             web.act({"type": "goto", "url": site.url("/redirect?to=" + dash.url("/"))}, None)
         with pytest.raises(ActionError, match="local network"):
             web.act({"type": "goto", "url": site.url("/redirect?to=http://10.0.0.1/admin")}, None)

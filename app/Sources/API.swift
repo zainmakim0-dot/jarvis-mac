@@ -13,9 +13,9 @@ struct APIError: Error, LocalizedError, Sendable {
     static let cancelled = APIError(status: -1, message: "Cancelled")
 }
 
-/// Client for the local Sentient API on 127.0.0.1:<port>.
+/// Client for the local Jarvis API on 127.0.0.1:<port>.
 /// Every request goes to 127.0.0.1 (so the Host header is `127.0.0.1:<port>`, which the server
-/// requires) and every state-changing request carries `X-Sentient: 1`.
+/// requires) and every state-changing request carries `X-Jarvis: 1`.
 final class API: @unchecked Sendable {
     private let lock = NSLock()
     private var _port: Int
@@ -85,7 +85,7 @@ final class API: @unchecked Sendable {
         req.timeoutInterval = timeout
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         if method != "GET" {
-            req.setValue("1", forHTTPHeaderField: "X-Sentient")
+            req.setValue("1", forHTTPHeaderField: "X-Jarvis")
         }
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -106,9 +106,9 @@ final class API: @unchecked Sendable {
         } catch is CancellationError {
             throw APIError.cancelled
         } catch let e as URLError where e.code == .timedOut {
-            throw APIError(status: 0, message: "Sentient didn't answer in time")
+            throw APIError(status: 0, message: "Jarvis didn't answer in time")
         } catch {
-            throw APIError(status: 0, message: "Can't reach Sentient's engine (\(error.localizedDescription))")
+            throw APIError(status: 0, message: "Can't reach Jarvis's engine (\(error.localizedDescription))")
         }
         guard let http = resp as? HTTPURLResponse else { throw APIError(status: 0, message: "No reply") }
         if !(200..<300).contains(http.statusCode) {

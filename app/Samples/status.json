@@ -1,6 +1,6 @@
 {
  "now": 1792624648.691357,
- "home": "~/Library/Application Support/Sentient",
+ "home": "~/Library/Application Support/Jarvis",
  "counts": {
   "items": 196,
   "indexed": 196,
@@ -230,7 +230,7 @@
    "name": "Calendars",
    "ok": false,
    "status": "unknown",
-   "detail": "not asked yet — Sentient asks the first time it reads your calendar",
+   "detail": "not asked yet — Jarvis asks the first time it reads your calendar",
    "settings_url": "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
   },
   {
@@ -253,8 +253,8 @@
  "permissions_error": null,
  "launchd": {
   "ok": true,
-  "label": "com.sentient.daemon",
-  "path": "/Users/maya/Library/LaunchAgents/com.sentient.daemon.plist",
+  "label": "com.jarvis.daemon",
+  "path": "/Users/maya/Library/LaunchAgents/com.jarvis.daemon.plist",
   "installed": false,
   "loaded": false,
   "pid": null,

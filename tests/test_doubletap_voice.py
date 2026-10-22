@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from sentient import config, models, store
-from sentient.doubletap import textutil, voice
+from jarvis import config, models, store
+from jarvis.doubletap import textutil, voice
 
 NOW = 1_790_000_000.0
 ME = "Maya Chen <maya@lumen.io>"
@@ -24,7 +24,7 @@ def message(ext, body, title="Jordan", ts=NOW - 3600, handles=("+14155550111",))
 
 @pytest.fixture
 def kb(monkeypatch):
-    monkeypatch.setenv("SENTIENT_NOW", str(NOW))
+    monkeypatch.setenv("JARVIS_NOW", str(NOW))
     email("e1", "Hey Sam —\n\nThursday works. I'll bring the roadmap deck.\n\nThanks,\nMaya\n\n"
                 "Maya Chen | Head of Product | Lumen\nm: +1 415 555 0100\n\n"
                 "On Tue, Oct 20, 2026 at 3:14 PM, Sam Lee <sam@acme.com> wrote:\n> Can we meet Thursday?\n> Sam",
@@ -150,7 +150,7 @@ def test_voice_profile_builds_when_missing_and_refreshes_when_stale(kb, monkeypa
     assert p["guide_source"] == "stats" and p["counts"]["email"] == 5
     voice.set_notes("keep it short")
     # new mail arrives after the build → stale → stats refreshed, notes kept
-    monkeypatch.setenv("SENTIENT_NOW", str(NOW + 100))
+    monkeypatch.setenv("JARVIS_NOW", str(NOW + 100))
     email("e7", "Hey Sam —\n\nDone.\n\nThanks,\nMaya", ts=NOW + 50)
     p2 = voice.voice_profile()
     assert p2["counts"]["email"] == 6 and p2["notes"] == "keep it short"

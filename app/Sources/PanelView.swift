@@ -115,7 +115,7 @@ struct PanelHeader: View {
 
     private var brandHelp: String {
         switch model.backendState {
-        case .ready(let external): return external ? "Sentient (using an engine that was already running)" : "Sentient"
+        case .ready(let external): return external ? "Jarvis (using an engine that was already running)" : "Jarvis"
         case .starting(let s): return s
         case .failed(let t, _, _): return t
         }

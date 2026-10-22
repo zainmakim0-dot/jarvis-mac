@@ -1,7 +1,7 @@
 """Regression tests for approval-gate and network-guard findings from security review."""
-from sentient.agent import policy
-from sentient.agent.web import WebExecutor
-from sentient.intel.extract import _manage_url, _public_https
+from jarvis.agent import policy
+from jarvis.agent.web import WebExecutor
+from jarvis.intel.extract import _manage_url, _public_https
 
 
 # ---------------------------------------------------------------- policy URL parsing
@@ -96,9 +96,9 @@ def test_untrusted_start_host_does_not_open_local_network():
 
 
 def test_card_tasks_do_not_trust_their_start_host():
-    from sentient import store
-    from sentient.agent import runner
-    from sentient.agent.workflows import create_workflow_task
+    from jarvis import store
+    from jarvis.agent import runner
+    from jarvis.agent.workflows import create_workflow_task
     card = store.upsert_card("subscription", "sub:x", "X renews")
     tid = create_workflow_task("cancel_subscription", {"service": "X", "manage_url": "http://10.0.0.5/account"},
                                card_id=card)
@@ -134,7 +134,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from sentient.agent import netproxy
+from jarvis.agent import netproxy
 
 
 def _socks_connect(proxy_port: int, host: str, port: int) -> int:
@@ -153,7 +153,7 @@ def test_decide_rules():
     assert netproxy.decide("localhost", 5000, {"127.0.0.1"})[0] is None
     assert netproxy.decide("192.168.1.1", 80, set())[0] is None
     assert netproxy.decide("169.254.169.254", 80, set())[0] is None
-    assert netproxy.decide("127.0.0.1", 8777, {"127.0.0.1"})[1] == "Sentient's own dashboard"
+    assert netproxy.decide("127.0.0.1", 8777, {"127.0.0.1"})[1] == "Jarvis's own dashboard"
 
 
 def test_proxy_handshake_allows_and_refuses():

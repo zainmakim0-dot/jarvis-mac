@@ -1,5 +1,5 @@
 [project]
-name = "sentient"
+name = "jarvis"
 version = "0.1.0"
 description = "A private, on-device intelligence layer for macOS: overnight context building, proactive Sidekick, and computer use."
 requires-python = ">=3.12"
@@ -20,7 +20,7 @@ dependencies = [
 ]
 
 [project.scripts]
-sentient = "sentient.cli:main"
+jarvis = "jarvis.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
@@ -30,7 +30,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["sentient"]
+packages = ["jarvis"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

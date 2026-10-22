@@ -12,8 +12,8 @@
  "available": true,
  "unavailable_reason": null,
  "start_commands": [
-  "the Sentient menu bar app",
-  "sentient backend",
-  "sentient doubletap"
+  "the Jarvis menu bar app",
+  "jarvis backend",
+  "jarvis doubletap"
  ]
 }

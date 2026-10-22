@@ -95,7 +95,7 @@ struct SourcesSection: View {
     var body: some View {
         let rows = model.fullStatus?.sources ?? []
         SettingsGroup(title: "Knowledge sources",
-                      footer: "Sources are read-only. Sentient never changes your mail, messages, notes or files.") {
+                      footer: "Sources are read-only. Jarvis never changes your mail, messages, notes or files.") {
             if rows.isEmpty {
                 Skeleton().padding(12)
             }
@@ -138,7 +138,7 @@ struct PermissionsSection: View {
     var body: some View {
         let perms = model.fullStatus?.permissions ?? []
         SettingsGroup(title: "Permissions",
-                      footer: "Sentient’s engine runs inside this app, so macOS asks about Sentient. Grant permissions to Sentient (not Terminal), then come back here.") {
+                      footer: "Jarvis’s engine runs inside this app, so macOS asks about Jarvis. Grant permissions to Jarvis (not Terminal), then come back here.") {
             if let e = model.fullStatus?.permissions_error {
                 Banner(tone: .warning, text: e).padding(10)
             }
@@ -266,7 +266,7 @@ struct DoubleTapSection: View {
         let enabled = model.settings?.settings.doubletap?.enabled ?? dt?.enabled ?? false
         VStack(alignment: .leading, spacing: 8) {
             SettingsGroup(title: "Double Tap",
-                          footer: "Tap the key twice in any text field and Sentient drafts the reply you would write. Nothing is sent until you press send, and nothing you type is logged.") {
+                          footer: "Tap the key twice in any text field and Jarvis drafts the reply you would write. Nothing is sent until you press send, and nothing you type is logged.") {
                 SettingRow(icon: .init(symbol: "keyboard.fill", color: Color(nsColor: .systemPurple)), title: "Double Tap",
                            subtitle: listenerText(dt, enabled: enabled),
                            subtitleColor: enabled && dt?.listener_running == false ? Theme.warning : nil) {
@@ -529,7 +529,7 @@ struct ProfileSection: View {
         let facts = model.profile ?? []
         let shown = showAll ? facts : Array(facts.prefix(8))
         SettingsGroup(title: "About you",
-                      footer: "Sentient uses these to fill forms for you. Inferred facts come from your own mail and documents; edit anything that’s wrong.") {
+                      footer: "Jarvis uses these to fill forms for you. Inferred facts come from your own mail and documents; edit anything that’s wrong.") {
             ForEach(Array(shown.enumerated()), id: \.element.key) { i, f in
                 if i > 0 { RowDivider(inset: 12) }
                 FactRow(fact: f)
@@ -610,7 +610,7 @@ struct GeneralSection: View {
     var body: some View {
         SettingsGroup(title: "General") {
             SettingRow(icon: .init(symbol: "power", color: Color(nsColor: .systemGray)), title: "Open at Login",
-                       subtitle: model.loginItemNeedsApproval ? "Approve Sentient in System Settings → Login Items" : nil,
+                       subtitle: model.loginItemNeedsApproval ? "Approve Jarvis in System Settings → Login Items" : nil,
                        subtitleColor: model.loginItemNeedsApproval ? Theme.warning : nil) {
                 Switch(isOn: Binding(get: { model.loginItemEnabled }, set: { model.setLoginItem($0) }))
             }
@@ -628,10 +628,10 @@ struct GeneralSection: View {
             }
             RowDivider(inset: 12)
             HStack {
-                Text("Sentient \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
+                Text("Jarvis \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
                     .font(.caption11).foregroundStyle(.tertiary)
                 Spacer()
-                Button("Quit Sentient") { NSApp.terminate(nil) }
+                Button("Quit Jarvis") { NSApp.terminate(nil) }
                     .buttonStyle(PillButtonStyle(kind: .secondary))
                     .keyboardShortcut("q", modifiers: .command)
             }

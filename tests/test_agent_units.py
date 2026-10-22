@@ -5,10 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from sentient import config, store
-from sentient.agent import netguard, prompt, runner, workflows
-from sentient.agent.executor import descriptor, format_element, match_element
-from sentient.agent.prompt import InvalidAction, parse_decision, validate
+from jarvis import config, store
+from jarvis.agent import netguard, prompt, runner, workflows
+from jarvis.agent.executor import descriptor, format_element, match_element
+from jarvis.agent.prompt import InvalidAction, parse_decision, validate
 
 
 # ------------------------------------------------------------- parsing
@@ -74,7 +74,7 @@ def test_build_message_has_everything():
     msg = prompt.build_message("Book it", {"email": "a@b.c"}, ["Trip email: Lisbon"], steps, "URL: x\nELEMENTS (0):",
                                4, 40, extra="careful")
     for part in ("GOAL: Book it", "- email: a@b.c", "Trip email: Lisbon", "Q: Phone?", "A: +1 555 0100",
-                 "Total is $412", "RECENT STEPS", "NOTE FROM SENTIENT: careful", "step 4 of at most 40"):
+                 "Total is $412", "RECENT STEPS", "NOTE FROM JARVIS: careful", "step 4 of at most 40"):
         assert part in msg
     assert "ask_user" in prompt.SYSTEM_WEB and "Never make them up" in prompt.SYSTEM_WEB
 
@@ -182,7 +182,7 @@ def test_no_preapproval_before_the_report_is_approved():
 # ------------------------------------------------------------- desktop
 
 def test_desktop_parse_key_shares_normalisation():
-    from sentient.agent.desktop import KEYCODES, parse_key
+    from jarvis.agent.desktop import KEYCODES, parse_key
     assert parse_key("cmd+shift+n") == (KEYCODES["n"], ["command", "shift"])
     assert parse_key("Return") == (KEYCODES["return"], [])
     assert parse_key(" ") == (KEYCODES["space"], [])
@@ -192,7 +192,7 @@ def test_desktop_parse_key_shares_normalisation():
 
 
 def test_desktop_task_without_accessibility_fails_cleanly(fake_llm, monkeypatch):
-    from sentient.agent import desktop
+    from jarvis.agent import desktop
     monkeypatch.setattr(desktop, "ax_trusted", lambda: False)
     tid = workflows.create_workflow_task("desktop", {"app": "TextEdit", "goal": "write hello"})
     assert runner.run_task(tid) == "failed"
@@ -203,7 +203,7 @@ def test_desktop_task_without_accessibility_fails_cleanly(fake_llm, monkeypatch)
 
 def test_desktop_walk_with_fake_ax_tree(monkeypatch):
     """The AX walker numbers interactive elements and collects static text (fake AX objects)."""
-    from sentient.agent import desktop
+    from jarvis.agent import desktop
 
     class N:
         def __init__(self, role, kids=(), **attrs):
@@ -243,7 +243,7 @@ class _FakeAX:
 
 
 def _desktop(monkeypatch, set_ok=True, app="TextEdit"):
-    from sentient.agent import desktop
+    from jarvis.agent import desktop
     fake = _FakeAX(set_ok)
     monkeypatch.setattr(desktop, "_ax", lambda: fake)
     ex = desktop.DesktopExecutor(app=app)
@@ -258,7 +258,7 @@ def _desktop(monkeypatch, set_ok=True, app="TextEdit"):
 @pytest.mark.parametrize("text", ["hello\nrm -rf ~", "line\r", "a\tb", "x\x1b[A", "bell\x07", "sep x"])
 @pytest.mark.parametrize("set_ok", [True, False])
 def test_desktop_type_rejects_control_characters(monkeypatch, text, set_ok):
-    from sentient.agent.desktop import ActionError
+    from jarvis.agent.desktop import ActionError
     ex, fake, keys = _desktop(monkeypatch, set_ok)
     typed = []
     monkeypatch.setattr(ex, "_type_text", lambda t: typed.append(t))
@@ -273,13 +273,13 @@ def test_desktop_type_plain_text_and_keystroke_fallback(monkeypatch):
     monkeypatch.setattr(ex, "_type_text", lambda t: typed.append(t))
     ex.act({"type": "type", "ref": 1, "text": "Groceries: milk"}, ex._elements[1])
     assert typed == ["Groceries: milk"]
-    from sentient.agent import desktop
+    from jarvis.agent import desktop
     with pytest.raises(desktop.ActionError):
         desktop.DesktopExecutor._type_text(ex, "x\ny")        # the keystroke path refuses controls itself
 
 
 def test_desktop_enter_always_needs_approval():
-    from sentient.agent.policy import needs_approval
+    from jarvis.agent.policy import needs_approval
     ax_ta = {"role": "textarea", "ax_role": "AXTextArea", "tag": "AXTextArea", "name": "Message"}
     ax_btn = {"role": "button", "ax_role": "AXButton", "tag": "AXButton", "name": "OK"}
     for key in ("Enter", "Return", "Shift+Enter", "Alt+Return", "cmd+enter", "NumpadEnter", "ctrl+shift+return"):
@@ -292,7 +292,7 @@ def test_desktop_enter_always_needs_approval():
 
 
 def test_desktop_open_app_restricted_to_declared_app(monkeypatch):
-    from sentient.agent import desktop
+    from jarvis.agent import desktop
     ex, _, _ = _desktop(monkeypatch, app="TextEdit")
     opened = []
     monkeypatch.setattr(ex, "_attach", lambda name, launch=False: opened.append(name) or f"Opened {name}.")
@@ -310,7 +310,7 @@ def test_desktop_open_app_restricted_to_declared_app(monkeypatch):
 
 
 def test_sensitive_apps_need_approval_for_the_first_action():
-    from sentient.agent import desktop
+    from jarvis.agent import desktop
     assert desktop.is_sensitive_app("Terminal") and desktop.is_sensitive_app("iTerm.app")
     assert desktop.is_sensitive_app("com.apple.ScriptEditor2") and not desktop.is_sensitive_app("TextEdit")
     tid = workflows.create_workflow_task("desktop", {"app": "Terminal", "goal": "show the date"})

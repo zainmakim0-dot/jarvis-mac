@@ -5,11 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from sentient import config, connectors, store
-from sentient.connectors import screenshots
-from sentient.connectors._util import html_to_text, read_text_file, rtf_to_text
-from sentient.connectors.files import FilesConnector
-from sentient.connectors.screenshots import ScreenshotsConnector, vision_available
+from jarvis import config, connectors, store
+from jarvis.connectors import screenshots
+from jarvis.connectors._util import html_to_text, read_text_file, rtf_to_text
+from jarvis.connectors.files import FilesConnector
+from jarvis.connectors.screenshots import ScreenshotsConnector, vision_available
 
 from test_connectors_fixtures import build_files, render_text_png
 

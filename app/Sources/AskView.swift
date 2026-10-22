@@ -70,7 +70,7 @@ struct AskView: View {
                     .foregroundStyle(Theme.sunrise)
                     .padding(.bottom, 4)
                 Text("Ask about your life on this Mac").font(.panelTitle)
-                Text("Sentient answers from your mail, messages, notes, calendar and files, and shows where each answer came from. It runs on the local model, so an answer takes a little while.")
+                Text("Jarvis answers from your mail, messages, notes, calendar and files, and shows where each answer came from. It runs on the local model, so an answer takes a little while.")
                     .font(.body12)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

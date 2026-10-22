@@ -33,7 +33,7 @@
   {
    "kind": "expense_report",
    "title": "Submit an expense report",
-   "description": "Review a compiled expense report; if a submit URL is set, Sentient files it after you approve.",
+   "description": "Review a compiled expense report; if a submit URL is set, Jarvis files it after you approve.",
    "params": [
     "report_path",
     "submit_url"

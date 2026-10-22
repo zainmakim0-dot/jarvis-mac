@@ -85,10 +85,10 @@ enum Markdown {
         return blocks
     }
 
-    static let citeScheme = "sentient-cite"
+    static let citeScheme = "jarvis-cite"
 
     /// Inline Markdown → AttributedString, with bare URLs linked and (optionally) [n] citations
-    /// turned into tappable `sentient-cite://n` links.
+    /// turned into tappable `jarvis-cite://n` links.
     static func inline(_ text: String, citations: Bool = false) -> AttributedString {
         var src = text
         if citations {

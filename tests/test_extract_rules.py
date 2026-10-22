@@ -3,7 +3,7 @@ from datetime import datetime
 
 import pytest
 
-from sentient.intel import extract as X
+from jarvis.intel import extract as X
 
 REF = datetime(2026, 10, 21, 9, 0).timestamp()
 

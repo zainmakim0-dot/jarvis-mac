@@ -3,18 +3,18 @@ from datetime import datetime
 
 import pytest
 
-from sentient import store
-from sentient.connectors import ingest
-from sentient.demo.persona import Builder
-from sentient.intel import extract
-from sentient.intel import dates as D
+from jarvis import store
+from jarvis.connectors import ingest
+from jarvis.demo.persona import Builder
+from jarvis.intel import extract
+from jarvis.intel import dates as D
 
 NOW = datetime(2026, 10, 21, 17, 30).timestamp()
 
 
 @pytest.fixture
 def kb(monkeypatch, fake_llm):
-    monkeypatch.setenv("SENTIENT_NOW", str(NOW))
+    monkeypatch.setenv("JARVIS_NOW", str(NOW))
     ingest(["demo"])
     fake_llm.reply = lambda messages, role, system, json: "{}"
     n = extract.extract_pending()

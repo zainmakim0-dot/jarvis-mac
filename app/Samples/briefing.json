@@ -260,12 +260,12 @@
     "artifacts": [
      {
       "label": "Expense report",
-      "path": "~/Library/Application Support/Sentient/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.html",
+      "path": "~/Library/Application Support/Jarvis/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.html",
       "url": "/api/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.html"
      },
      {
       "label": "Expense report (CSV)",
-      "path": "~/Library/Application Support/Sentient/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.csv",
+      "path": "~/Library/Application Support/Jarvis/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.csv",
       "url": "/api/artifacts/expenses/expense-report-2026-08-27-to-2026-09-30.csv"
      }
     ],

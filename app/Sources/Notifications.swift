@@ -39,11 +39,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             let p = t.pending
             let body: String
             switch p?.type {
-            case "question": body = p?.question ?? "Sentient has a question for you."
+            case "question": body = p?.question ?? "Jarvis has a question for you."
             case "review", "report": body = p?.reason ?? "Review it before it's submitted."
-            default: body = p?.reason ?? p?.summary ?? "Sentient is waiting for your OK."
+            default: body = p?.reason ?? p?.summary ?? "Jarvis is waiting for your OK."
             }
-            post(id: "approval-\(t.id)", title: p?.type == "question" ? "Sentient has a question" : "Sentient needs your approval",
+            post(id: "approval-\(t.id)", title: p?.type == "question" ? "Jarvis has a question" : "Jarvis needs your approval",
                  subtitle: t.title, body: body, section: .tasks)
         }
     }
@@ -52,7 +52,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center?.removeDeliveredNotifications(withIdentifiers: ["approval-\(id)"])
     }
 
-    /// After an overnight run finishes: "Sentient prepared N things". Runs that end during the night
+    /// After an overnight run finishes: "Jarvis prepared N things". Runs that end during the night
     /// are announced at 7:00, not at 4 AM.
     func observeRun(_ run: RunInfo?, active: Bool) {
         guard let run, let id = run.id, run.finished != nil, run.status != "running", !active else { return }
@@ -77,7 +77,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let cal = Calendar.current
         let hour = cal.component(.hour, from: Date())
         if hour < 7, let seven = cal.date(bySettingHour: 7, minute: 0, second: 0, of: Date()) { at = seven }
-        post(id: "run-\(id)", title: "Sentient prepared \(Format.plural(n, "thing"))", subtitle: nil, body: body,
+        post(id: "run-\(id)", title: "Jarvis prepared \(Format.plural(n, "thing"))", subtitle: nil, body: body,
              section: .today, at: at)
     }
 

@@ -1,6 +1,6 @@
 import Foundation
 
-/// `Sentient --selftest [--full]`: decodes every endpoint the app uses from the live backend.
+/// `Jarvis --selftest [--full]`: decodes every endpoint the app uses from the live backend.
 /// --full also asks the local model a question and drafts a reply (slow: ~20–60 s each).
 @MainActor
 enum SelfTest {
@@ -9,7 +9,7 @@ enum SelfTest {
 
     static func run(full: Bool) async -> Bool {
         let api = API(port: Paths.port)
-        print("Sentient self-test")
+        print("Jarvis self-test")
         print("  home: \(Paths.home.path)")
         print("  repo: \(Paths.repo.path)  (engine \(FileManager.default.isExecutableFile(atPath: Paths.executable.path) ? "found" : "MISSING"))")
         print("  api:  http://127.0.0.1:\(api.port)")
@@ -19,7 +19,7 @@ enum SelfTest {
         linkPolicyChecks()
 
         guard await Backend.probe(api) else {
-            print("FAIL  the API isn't answering on 127.0.0.1:\(api.port). Start Sentient (or `sentient backend`) first.")
+            print("FAIL  the API isn't answering on 127.0.0.1:\(api.port). Start Jarvis (or `jarvis backend`) first.")
             return false
         }
 
@@ -122,7 +122,7 @@ enum SelfTest {
         }
     }
 
-    /// The server rejects state-changing requests without X-Sentient (our client always sends it).
+    /// The server rejects state-changing requests without X-Jarvis (our client always sends it).
     private static func guardCheck(_ api: API) async {
         var req = URLRequest(url: api.baseURL.appendingPathComponent("api/overnight/stop"))
         req.httpMethod = "POST"
@@ -132,10 +132,10 @@ enum SelfTest {
             let msg = (try? API.decode(ErrorBody.self, from: data))?.error ?? ""
             if code == 403 {
                 passed += 1
-                print("ok    POST without X-Sentient → 403: “\(msg)”")
+                print("ok    POST without X-Jarvis → 403: “\(msg)”")
             } else {
                 failed += 1
-                print("FAIL  POST without X-Sentient returned \(code)")
+                print("FAIL  POST without X-Jarvis returned \(code)")
             }
         } catch {
             failed += 1
@@ -182,7 +182,7 @@ enum SelfTest {
         let ok = ["https://zoom.us/j/1", "http://example.com", "mailto:a@b.c", "message://%3Cid%40x%3E"]
         let no = ["file:///Applications/Calculator.app", "file:///tmp/x.command", "javascript:alert(1)",
                   "x-apple.systempreferences:com.apple.preference", "vnc://10.0.0.1", "ssh://host", "smb://srv/share",
-                  "sentient://tasks", "tel:123", "facetime://x", "data:text/html,hi"]
+                  "jarvis://tasks", "tel:123", "facetime://x", "data:text/html,hi"]
         let wrong = ok.filter { !SafeOpen.allows(URL(string: $0)!) } + no.filter { SafeOpen.allows(URL(string: $0)!) }
         if wrong.isEmpty {
             passed += 1

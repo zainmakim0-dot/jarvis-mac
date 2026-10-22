@@ -1,8 +1,8 @@
 from datetime import date
 from pathlib import Path
 
-from sentient import config, store
-from sentient.intel import prep, sidekick
+from jarvis import config, store
+from jarvis.intel import prep, sidekick
 from test_intel_kb import NOW, at, email, kb  # noqa: F401
 
 
@@ -39,13 +39,13 @@ def test_subscriptions_priorities_and_actions(kb):
 
 
 def test_subscription_within_three_days_is_urgent(kb, monkeypatch):
-    monkeypatch.setenv("SENTIENT_NOW", str(at(2026, 10, 28, 9)))
+    monkeypatch.setenv("JARVIS_NOW", str(at(2026, 10, 28, 9)))
     sidekick.run_detectors()
     assert card("sub:spotify:2026-10-30")["priority"] == 1
 
 
 def test_workflow_params_match(kb):
-    from sentient.agent.workflows import WORKFLOWS
+    from jarvis.agent.workflows import WORKFLOWS
     sidekick.run_detectors()
     for c in store.cards():
         for a in c["actions"]:
@@ -78,12 +78,12 @@ def test_past_things_are_marked_done(kb, monkeypatch):
     assert card("sub:netflix:2026-10-24")["status"] == "new"
     mid = card(f"meeting:{kb['acme_review']}")
     assert mid["status"] == "new"
-    monkeypatch.setenv("SENTIENT_NOW", str(at(2026, 10, 25, 9)))
+    monkeypatch.setenv("JARVIS_NOW", str(at(2026, 10, 25, 9)))
     sidekick.run_detectors()
     assert card("sub:netflix:2026-10-24")["status"] == "done"
     assert card(f"meeting:{kb['acme_review']}")["status"] == "done"
     assert card("sub:spotify:2026-10-30")["status"] == "new"
-    monkeypatch.setenv("SENTIENT_NOW", str(at(2026, 11, 2, 9)))
+    monkeypatch.setenv("JARVIS_NOW", str(at(2026, 11, 2, 9)))
     sidekick.run_detectors()
     assert [c for c in by_kind("travel")] == []
 
@@ -163,11 +163,11 @@ def test_commitment_cards(kb, monkeypatch):
     assert t["title"] == "Send the revised proposal"
     assert "Dana" in t["summary"] and t["priority"] == 2
     assert t["actions"][0]["type"] == "ask"
-    monkeypatch.setenv("SENTIENT_NOW", str(at(2026, 10, 26, 9)))   # overdue now
+    monkeypatch.setenv("JARVIS_NOW", str(at(2026, 10, 26, 9)))   # overdue now
     sidekick.run_detectors()
     t = card(t["dedupe_key"])
     assert t["priority"] == 1 and "overdue" in t["summary"].lower()
-    monkeypatch.setenv("SENTIENT_NOW", str(at(2026, 11, 20, 9)))   # long overdue: dropped
+    monkeypatch.setenv("JARVIS_NOW", str(at(2026, 11, 20, 9)))   # long overdue: dropped
     sidekick.run_detectors()
     assert card(t["dedupe_key"])["status"] == "done"
 
