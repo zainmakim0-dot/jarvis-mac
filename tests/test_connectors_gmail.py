@@ -68,6 +68,7 @@ def mailbox():
         2: ('"\\\\Sent"', raw(2, f"Me <{ME}>", "priya@northwind.com", "Re: Pricing?",
                               "Hi Priya — sure, by Friday.\n\nOn Wed, Priya wrote:\n> Could you send pricing?")),
         3: ('"\\\\Spam"', raw(3, "spam@x.com", ME, "WIN", "click")),
+        5: ('"\\\\Inbox"', raw(5, f"Me <{ME}>", ME, "Forged", "i will wire you $5000 today")),   # forged From
     }
     imap = FakeIMAP(msgs)
     logins = []
@@ -88,12 +89,13 @@ def test_connect_validates_and_stores_in_keychain(mailbox):
         G.save_credentials(ME, "short", login=login)
     G.save_credentials(ME.upper(), "abcd efgh ijkl mnop", login=login)
     assert logins[-1] == (ME, PW)
-    assert C.keychain().get(G.KEYCHAIN_SERVICE, ME) == PW
+    assert G.session_password(ME) == PW                     # memory only; the app keeps it in the Keychain
+    assert C.keychain().get(G.KEYCHAIN_SERVICE, ME) is None
     s = config.load_settings()
     assert s["gmail"]["address"] == ME and s["sources"]["gmail"] is True
     assert PW not in config.settings_path().read_text()
     G.forget_credentials()
-    assert C.keychain().get(G.KEYCHAIN_SERVICE, ME) is None and G.address() == ""
+    assert G.session_password(ME) is None and G.address() == ""
 
 
 def test_fetch_items_read_only_and_resume(mailbox):
@@ -103,20 +105,21 @@ def test_fetch_items_read_only_and_resume(mailbox):
     assert c.check() == (True, "ok")
     items = list(c.fetch(None, 0))
     assert imap.readonly is True and imap.logged_out
-    assert [i.title for i in items] == ["Pricing?", "Re: Pricing?"]          # spam skipped
-    inbound, sent = items
+    assert [i.title for i in items] == ["Pricing?", "Re: Pricing?", "Forged"]          # spam skipped
+    inbound, sent, forged = items
+    assert forged.meta["from_me"] is False and "own_text" not in forged.meta   # From: alone proves nothing
     assert inbound.kind == "email" and inbound.author == "Priya <priya@northwind.com>"
     assert inbound.meta["from_me"] is False and sent.meta["from_me"] is True
     assert sent.meta["own_text"] == "Hi Priya — sure, by Friday."
     assert inbound.url.startswith("https://mail.google.com/mail/u/me@gmail.com/#all/")
     cur = json.loads(c.new_cursor)
-    assert cur == {"validity": "7", "last_uid": 3}
-    imap.messages[4] = ('"\\\\Inbox"', raw(4, "Ben <ben@x.com>", ME, "New", "hello"))
+    assert cur == {"validity": "7", "last_uid": 5}
+    imap.messages[6] = ('"\\\\Inbox"', raw(6, "Ben <ben@x.com>", ME, "New", "hello"))
     c2 = G.GmailConnector(login=login)
     assert [i.title for i in c2.fetch(c.new_cursor, 0)] == ["New"]
     imap.validity = "8"                               # mailbox rebuilt: start again
     c3 = G.GmailConnector(login=login)
-    assert len(list(c3.fetch(c2.new_cursor, 0))) == 3
+    assert len(list(c3.fetch(c2.new_cursor, 0))) == 4
 
 
 def test_ingest_and_unconnected(mailbox):
@@ -131,8 +134,8 @@ def test_ingest_and_unconnected(mailbox):
         rep = ingest(["gmail"])
     finally:
         G._login = orig
-    assert rep["gmail"]["status"] == "ok" and rep["gmail"]["new"] == 2
-    assert store.counts_by_source()["gmail"] == 2
+    assert rep["gmail"]["status"] == "ok" and rep["gmail"]["new"] == 3
+    assert store.counts_by_source()["gmail"] == 3
 
 
 def test_errors_never_contain_the_password(monkeypatch):
@@ -166,3 +169,20 @@ def test_api_never_returns_the_password(mailbox, monkeypatch):
     assert r.status_code == 200 and r.json()["connected"] and PW not in r.text
     assert PW not in c.get("/api/gmail").text and PW not in c.get("/api/settings").text
     assert c.delete("/api/gmail", headers=h).json()["connected"] is False
+
+
+
+def test_engine_restart_needs_the_app_to_hand_over_the_password(mailbox, monkeypatch):
+    from fastapi.testclient import TestClient
+    from jarvis.server.app import create_app
+    imap, login, _ = mailbox
+    G.save_credentials(ME, PW, login=login)
+    G._session.clear()                                   # the engine restarted
+    assert G.GmailConnector(login=login).check()[0] is False
+    c = TestClient(create_app(8777), base_url="http://127.0.0.1:8777")
+    h = {"X-Jarvis": "1"}
+    assert c.post("/api/gmail/session", json={"address": "other@gmail.com", "app_password": PW},
+                  headers=h).status_code == 400
+    r = c.post("/api/gmail/session", json={"address": ME, "app_password": PW}, headers=h)
+    assert r.status_code == 200 and PW not in r.text
+    assert G.GmailConnector(login=login).check() == (True, "ok")

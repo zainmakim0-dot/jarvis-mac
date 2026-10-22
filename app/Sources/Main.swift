@@ -96,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if state.isReady {
                 self.model.invalidate("status", "today", "tasks", "settings")
                 Task {
+                    await self.model.unlockGmail()
                     await self.model.refreshStatus()
                     self.model.settings = try? await self.api.get("/api/settings")
                 }

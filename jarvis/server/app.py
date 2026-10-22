@@ -942,6 +942,20 @@ def create_app(port: int | None = None) -> FastAPI:
         store.log_activity("settings", "Connected Gmail")
         return gmail_status()
 
+    @app.post("/api/gmail/session")
+    async def gmail_session(request: Request):
+        """The Jarvis app hands over the app password it keeps in the Keychain (memory only here)."""
+        from ..connectors import gmail as G
+        body = await _body(request)
+        addr, pw = body.get("address"), body.get("app_password")
+        if not isinstance(addr, str) or not isinstance(pw, str) or addr.strip().lower() != G.address():
+            raise HTTPException(400, "That isn't the connected Gmail account")
+        try:
+            G.set_session(addr, pw)
+        except ValueError:
+            raise HTTPException(400, "Bad Gmail address or app password") from None
+        return {"ok": True}
+
     @app.delete("/api/gmail")
     def gmail_disconnect():
         from ..connectors import gmail as G

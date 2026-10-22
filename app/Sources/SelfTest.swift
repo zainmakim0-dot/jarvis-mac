@@ -17,6 +17,7 @@ enum SelfTest {
         // Bundled samples decode too (they back --snapshot when the API is down).
         await sampleChecks()
         linkPolicyChecks()
+        keychainCheck()
 
         guard await Backend.probe(api) else {
             print("FAIL  the API isn't answering on 127.0.0.1:\(api.port). Start Jarvis (or `jarvis backend`) first.")
@@ -207,5 +208,16 @@ enum SelfTest {
             failed += 1
             print("FAIL  link policy: " + wrong.joined(separator: ", "))
         }
+    }
+
+    /// Jarvis.app can write, read back and delete its own Keychain item (throwaway service).
+    private static func keychainCheck() {
+        let svc = "Jarvis selftest item"
+        let ok = Keychain.save(service: svc, account: "selftest", secret: "s3cret")
+            && Keychain.read(service: svc, account: "selftest") == "s3cret"
+        Keychain.delete(service: svc)
+        let gone = Keychain.read(service: svc, account: "selftest") == nil
+        if ok && gone { passed += 1; print("ok    keychain round-trip (app-owned item)") }
+        else { failed += 1; print("FAIL  keychain round-trip") }
     }
 }

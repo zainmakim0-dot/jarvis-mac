@@ -860,6 +860,9 @@ final class AppModel {
         do {
             let r: GmailStatus = try await api.put("/api/gmail", ["address": address, "app_password": appPassword],
                                                    timeout: 40)
+            // Google accepted it: keep it in the Keychain, readable only by Jarvis.app
+            let pw = appPassword.filter { !$0.isWhitespace }.lowercased()
+            if let a = r.address { Keychain.save(service: Keychain.gmailService, account: a, secret: pw) }
             gmail = r
             await refreshStatus(full: true)
             runOvernight(message: "Reading your Gmail now. The first time takes a while.")
@@ -869,8 +872,18 @@ final class AppModel {
         }
     }
 
+    /// The engine keeps the Gmail app password in memory only: hand it over whenever the engine (re)starts.
+    func unlockGmail() async {
+        guard let s: GmailStatus = try? await api.get("/api/gmail"), let a = s.address, s.connected == true,
+              let pw = Keychain.read(service: Keychain.gmailService, account: a) else { return }
+        struct OK: Decodable { var ok: Bool? }
+        _ = try? await api.post("/api/gmail/session", ["address": a, "app_password": pw], as: OK.self)
+        gmail = s
+    }
+
     func disconnectGmail() {
         Task {
+            Keychain.delete(service: Keychain.gmailService)
             gmail = try? await api.delete("/api/gmail")
             await refreshStatus(full: true)
         }

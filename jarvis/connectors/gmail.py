@@ -1,8 +1,13 @@
 """Gmail, read directly over IMAP (imap.gmail.com) with a Google *app password*.
 
 Setup (Settings › Knowledge › Gmail): the user turns on 2-Step Verification and creates an app password at
-https://myaccount.google.com/apppasswords, then pastes their address + that 16-letter password. Jarvis checks it
-by logging in, keeps the password in the macOS Keychain (service "Jarvis Gmail") and the address in settings.
+https://myaccount.google.com/apppasswords, then pastes their address + that 16-letter password. The engine
+checks it by logging in and keeps only the address in settings.
+
+Where the password lives: in the macOS Keychain, written and read by the signed Jarvis.app itself (Security
+framework), so only Jarvis.app can read it without a prompt. Each time the engine starts, the app hands it
+over (`POST /api/gmail/session`); the engine keeps it in memory only — never on disk, in logs or in API
+responses. Without the app (a bare `jarvis backend`), Gmail reports itself unavailable.
 
 Read-only by construction: the mailbox is opened with EXAMINE (read-only) and bodies are fetched with
 BODY.PEEK[], so nothing is marked read, moved or changed. All Mail ("\\All" special-use folder) covers inbox,
@@ -51,13 +56,25 @@ def address() -> str:
     return str((config.load_settings().get("gmail") or {}).get("address") or "").strip().lower()
 
 
-def _keychain():
-    from ..fill.card import keychain
-    return keychain()
+_session: dict[str, str] = {}          # address → app password, in memory only
+
+
+def set_session(addr: str, app_password: str) -> None:
+    addr = (addr or "").strip().lower()
+    pw = normalize_app_password(app_password)
+    if not ADDRESS_RE.match(addr) or not APP_PASSWORD_RE.match(pw):
+        raise ValueError("Bad Gmail address or app password")
+    _session.clear()
+    _session[addr] = pw
+
+
+def session_password(addr: str) -> str | None:
+    return _session.get((addr or "").strip().lower())
 
 
 def save_credentials(addr: str, app_password: str, login=None) -> None:
-    """Check the login with Google first, then store. Raises GmailError / ValueError."""
+    """Check the login with Google, then remember the address (and the password for this session only; the
+    app stores it in the Keychain). Raises GmailError / ValueError."""
     addr = (addr or "").strip().lower()
     pw = normalize_app_password(app_password)
     if not ADDRESS_RE.match(addr):
@@ -65,17 +82,12 @@ def save_credentials(addr: str, app_password: str, login=None) -> None:
     if not APP_PASSWORD_RE.match(pw):
         raise ValueError("An app password is 16 letters (Google shows it in four groups of four)")
     (login or _login)(addr, pw).logout()
-    _keychain().set(KEYCHAIN_SERVICE, addr, pw, locked=False)
+    set_session(addr, pw)
     config.save_settings({"gmail": {"address": addr}, "sources": {"gmail": True}})
 
 
 def forget_credentials() -> None:
-    addr = address()
-    if addr:
-        try:
-            _keychain().delete(KEYCHAIN_SERVICE, addr)
-        except Exception:  # noqa: BLE001
-            pass
+    _session.clear()
     config.save_settings({"gmail": {"address": ""}, "sources": {"gmail": False}})
 
 
@@ -154,17 +166,15 @@ class GmailConnector(Connector):
     def _password(self, addr: str) -> str | None:
         if self._password_fn:
             return self._password_fn(addr)
-        try:
-            return _keychain().get(KEYCHAIN_SERVICE, addr)
-        except Exception:  # noqa: BLE001
-            return None
+        return session_password(addr)
 
     def check(self) -> tuple[bool, str]:
         addr = address()
         if not addr:
             return False, "Connect Gmail in Settings › Knowledge (your address + a Google app password)"
         if not self._password(addr):
-            return False, "Jarvis's Gmail app password is missing — connect Gmail again in Settings › Knowledge"
+            return False, ("Waiting for the Jarvis app to unlock Gmail (open Jarvis; if it keeps saying this, "
+                           "connect Gmail again in Settings › Knowledge)")
         return True, "ok"
 
     def fetch(self, cursor: str | None, since: float) -> Iterator[store.Item]:
@@ -221,7 +231,8 @@ class GmailConnector(Connector):
         to = [f"{n} <{a}>" if n else a for n, a in getaddresses([p.get("to", "")]) if a]
         cc = [f"{n} <{a}>" if n else a for n, a in getaddresses([p.get("cc", "")]) if a]
         participants = [a.lower() for _, a in getaddresses([p.get("from", ""), p.get("to", ""), p.get("cc", "")]) if a]
-        from_me = (sender_addr or "").lower() == account or any(label in ("\\\\Sent", "\\Sent") for label in labels)
+        # only Gmail's own Sent label: a From: header can be forged by anyone
+        from_me = any(label in ("\\\\Sent", "\\Sent") for label in labels)
         ts = msg.get("internaldate")
         if ts is None:
             try:
