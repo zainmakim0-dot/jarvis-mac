@@ -268,6 +268,11 @@ def main(supervised: bool = False) -> None:
                 shutdown()      # the API server died; let the app restart us
                 return
             want = doubletap.enabled()
+            dt = config.load_settings().get("doubletap", {})
+            hotkey = (dt.get("key"), dt.get("interval_ms"))
+            if doubletap.running() and getattr(self, "hotkey", hotkey) != hotkey:
+                doubletap.detach()          # key or timing changed in Settings: listen for the new one
+            self.hotkey = hotkey
             if want and not doubletap.running() and not doubletap.error:
                 doubletap.attach()
             elif not want and doubletap.running():
