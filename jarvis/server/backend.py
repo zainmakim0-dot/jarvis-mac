@@ -241,6 +241,45 @@ class FillHost:
                 pass
 
 
+# ---------------------------------------------------------------- Double Tap: keep the model loaded
+
+WARM_EVERY_S = 240          # ping every 4 min…
+WARM_IDLE_S = 600           # …while you've used the Mac in the last 10 min
+WARM_KEEP = "15m"           # after you leave, Ollama unloads it 15 min after the last ping
+
+
+def _keep_warm(state) -> None:
+    import time as _t
+    now = _t.monotonic()
+    if now - getattr(state, "warmed", -1e9) < WARM_EVERY_S:
+        return
+    state.warmed = now
+    try:
+        from ..overnight.power import idle_seconds
+        if idle_seconds() > WARM_IDLE_S:
+            return
+    except Exception:  # noqa: BLE001
+        pass
+
+    def ping() -> None:
+        try:
+            import httpx
+            from .. import models
+            role = config.load_settings().get("doubletap", {}).get("model_role", "smart")
+            provider, name = models._split(models.model_id(role))
+            if provider != "ollama":
+                return
+            httpx.post(f"{models.OLLAMA_URL}/api/generate", json={"model": name, "prompt": "", "keep_alive": WARM_KEEP},
+                       timeout=120)
+            ep, en = models._split(models.model_id("embed"))
+            if ep == "ollama":
+                httpx.post(f"{models.OLLAMA_URL}/api/embed", json={"model": en, "input": ["warm"],
+                                                                   "keep_alive": WARM_KEEP}, timeout=60)
+        except Exception:  # noqa: BLE001 — warming is best effort
+            pass
+    threading.Thread(target=ping, name="jarvis-warm", daemon=True).start()
+
+
 # ---------------------------------------------------------------- the process
 
 SETTINGS_POLL_SECONDS = 1.0
@@ -313,6 +352,8 @@ def main(supervised: bool = False) -> None:
             if doubletap.running() and getattr(self, "hotkey", hotkey) != hotkey:
                 doubletap.detach()          # key or timing changed in Settings: listen for the new one
             self.hotkey = hotkey
+            if want and dt.get("keep_warm", True):
+                _keep_warm(self)
             if want and not doubletap.running() and not doubletap.error:
                 doubletap.attach()
             elif not want and doubletap.running():

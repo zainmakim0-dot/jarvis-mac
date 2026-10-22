@@ -86,10 +86,10 @@ class DoubleTap:
         self.ctx = ctx
         if not ctx.thread_text and not ctx.already_typed and not ctx.selected_text:
             _log("nothing to reply to", {"app": ctx.app, "kind": ctx.kind, "notes": ctx.notes})
-        if self.confirm:
-            p = self._panel()
-            who = ctx.recipient and display_name(ctx.recipient)
-            p.show_loading(self._header(ctx, who), ctx.caret_rect)
+        # a small "writing…" panel either way, so you know Jarvis heard you
+        p = self._panel()
+        who = ctx.recipient and display_name(ctx.recipient)
+        p.show_loading(self._header(ctx, who), ctx.caret_rect)
         self._start_draft(None)
 
     def _header(self, ctx, who) -> str:
@@ -131,7 +131,7 @@ class DoubleTap:
                 "examples": (res or {}).get("examples_used"), "kb_hits": len((res or {}).get("kb_hits") or [])}
         if error:
             _log("draft failed", {**meta, "error": error[:200]})
-            if self.confirm and self.panel is not None and self.panel.visible:
+            if self.panel is not None and self.panel.visible:
                 self.panel.show_error(error)
             else:
                 print(f"Double Tap: {error}", file=sys.stderr)
@@ -142,6 +142,10 @@ class DoubleTap:
             if self.panel is not None and self.panel.visible:
                 self.panel.show_draft(res["text"])
         else:
+            if self.panel is not None and self.panel.visible:
+                self.panel.hide()
+            elif self.panel is not None:
+                return          # you dismissed the "writing…" panel: don't insert
             self._do_insert(res["text"])
 
     def _redo(self, instructions) -> None:

@@ -96,7 +96,8 @@ DEFAULTS: dict = {
         "key": "right_option",      # right_option | left_option | right_command | right_control | right_shift | fn
         "interval_ms": 350,         # max gap between the two taps
         "model_role": "smart",      # fast for snappier, rougher drafts
-        "confirm": True,            # show the draft in a panel first (Enter inserts); false inserts directly
+        "confirm": False,           # false: write the draft straight into the reply box (never sent); true: panel first
+        "keep_warm": True,          # keep the model loaded while you're at the Mac so drafts take a second, not ~30
     },
     # Fill with Jarvis: notice web forms in your browser and offer a button that fills them (Take Over).
     "fill": {

@@ -63,9 +63,10 @@ class Context:
     ms: int = 0
 
     def to_dict(self) -> dict:
-        d = asdict(self)
-        d.pop("element", None)
-        return d
+        # not asdict(): it deep-copies every field, and the live AX element can't be copied
+        from dataclasses import fields as _fields
+        return {f.name: (list(v) if isinstance(v := getattr(self, f.name), (list, tuple)) else v)
+                for f in _fields(self) if f.name != "element"}
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "Context":
@@ -270,8 +271,41 @@ def _kb_thread_by_subject(subject: str) -> str:
 
 # ---------------------------------------------------------------- Messages
 
+BALLOON_IDS = ("CKBalloonTextView",)   # a message bubble's text (selectable, not where you type)
+
+
+def _is_messages_compose(a, el) -> bool:
+    if el is None or a.attr(el, "AXRole") not in ("AXTextArea", "AXTextField"):
+        return False
+    if str(a.attr(el, "AXIdentifier") or "") in BALLOON_IDS:
+        return False
+    return a.settable(el, "AXValue")
+
+
+def _messages_compose(a, window):
+    """The reply box: an editable text area that isn't a bubble; prefer one labelled iMessage / Text Message."""
+    best = None
+    for el, _ in axutil.walk(a, window, max_nodes=900, max_depth=24, budget_s=0.8):
+        if _is_messages_compose(a, el):
+            lab = _labels(a, el)
+            if any(w in lab for w in ("imessage", "text message", "message", "rcs", "sms")):
+                return el
+            best = best or el
+    return best
+
+
 def _messages(a, window, focused, ctx: Context) -> None:
     ctx.kind = "message"
+    if not _is_messages_compose(a, focused):
+        # focus is on a message bubble (or nothing): read and write the reply box, not the bubble
+        compose = _messages_compose(a, window) if window is not None else None
+        ctx.field_text = ctx.before_cursor = ctx.after_cursor = ctx.selected_text = ""
+        ctx.selection_range = None
+        ctx.element = compose
+        if compose is not None:
+            _read_field(a, compose, ctx)
+        else:
+            ctx.notes.append("couldn't find the Messages reply box — click in it and try again")
     ctx.already_typed = ctx.field_text or ctx.before_cursor
     name = ctx.window_title if ctx.window_title and ctx.window_title.lower() != "messages" else ""
     if not name:

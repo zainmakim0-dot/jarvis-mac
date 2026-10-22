@@ -164,13 +164,43 @@ def _previous_in_thread(r: dict, ident: dict) -> str:
     return ""
 
 
+# Pasted terminal / code / AI-tool output is not how the user writes.
+PASTED = re.compile(r"```|[❯⏺⎿│└├✻✓✅⚠]|^\s*(?:\$|>>>|def |class |import |from \S+ import )|[{};]\s*$|"
+                    r"\b(?:Traceback|stderr|stdout|npm |pip |uv run|git (?:commit|push|pull))\b", re.M)
+MAX_SAMPLE_CHARS = 500
+MAX_SAMPLE_WORDS = 80
+
+
+def _not_my_voice(text: str) -> bool:
+    t = (text or "").strip()
+    return (not t or len(t) > MAX_SAMPLE_CHARS or len(t.split()) > MAX_SAMPLE_WORDS or bool(PASTED.search(t)))
+
+
+def _excluded_chats() -> set[str]:
+    """Chats that don't show how you write to people: with yourself, or with a bot / assistant."""
+    try:
+        from ..intel import conversations as conv
+        mine = conv.my_handles()
+        return {key for key, t in conv.threads(days=3650).items()
+                if conv.is_self_chat(t, mine) or conv.is_bot(t)}
+    except Exception:  # noqa: BLE001 — never let this stop the voice build
+        return set()
+
+
 def _my_messages(ident: dict, limit: int) -> list[dict]:
     rows = store.rows("SELECT id, title, body, ts, meta FROM items WHERE kind='message' ORDER BY ts DESC LIMIT ?",
                       (max(limit, 50),))
     out = []
+    skip = _excluded_chats()
+    try:
+        from ..intel.conversations import thread_key
+    except Exception:  # noqa: BLE001
+        thread_key = None
     for r in rows:
         meta = r.get("meta") if isinstance(r.get("meta"), dict) else {}
         if meta.get("from_me") == 0:
+            continue
+        if skip and thread_key is not None and thread_key(r) in skip:
             continue
         lines = parse_lines(r["body"])
         handles = [str(h) for h in meta.get("handles") or []]
@@ -191,7 +221,7 @@ def _my_messages(ident: dict, limit: int) -> list[dict]:
                 prev.insert(0, f"{lines[k][0]}: {lines[k][1]}")
                 k -= 1
             text = "\n".join(g for g in group if g)
-            if text.strip():
+            if text.strip() and not _not_my_voice(text):
                 out.append({"text": text, "prompt": "\n".join(prev), "kind": "message", "channel": "message",
                             "recipient": r["title"], "recipient_name": r["title"],
                             "recipient_email": next((email_of(h) for h in handles if email_of(h)), ""),

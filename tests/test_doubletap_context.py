@@ -35,6 +35,9 @@ class FakeAX:
     def attr(self, el, name):
         return None if el is None else el.attrs.get(name)
 
+    def settable(self, el, name):
+        return el is not None and not el.attrs.get("_readonly") and self.settable_ok
+
     def param_attr(self, el, name, param):
         v = el.attrs.get("AXValue") if el is not None else None
         if name == "AXStringForRange" and isinstance(v, str):
@@ -288,3 +291,18 @@ def test_paste_refused_when_target_not_frontmost():
     m = insert.insert("hello", ctx, a, clipboard=clip, wait=True)
     assert m.startswith("failed:target app is no longer frontmost") and clip.pasted_to is None
     assert clip.board == [{"public.utf8-plain-text": b"old clipboard"}]
+
+
+
+def test_messages_bubble_focus_uses_the_reply_box(tmp_path, monkeypatch):
+    """Clicking a message bubble focuses its text (CKBalloonTextView): Jarvis must read and write the reply box."""
+    monkeypatch.setattr(context, "CHAT_DB", tmp_path / "missing.db")
+    bubble = El("AXTextArea", AXValue="Jordan's long message about the trip " * 10, AXIdentifier="CKBalloonTextView",
+                AXSelectedText="about the trip", _readonly=True)
+    reply = El("AXTextArea", AXValue="", AXDescription="iMessage")
+    win = El("AXWindow", [El("AXStaticText", AXValue="Jordan: you coming?"), bubble, reply], AXTitle="Jordan")
+    app = El("AXApplication", [win], AXFocusedUIElement=bubble, AXFocusedWindow=win)
+    ctx = context.capture(FakeAX({"pid": 9, "name": "Messages", "bundle_id": "com.apple.MobileSMS"}, app))
+    assert ctx.element is reply
+    assert ctx.already_typed == "" and ctx.selected_text == ""
+    assert "you coming?" in ctx.thread_text

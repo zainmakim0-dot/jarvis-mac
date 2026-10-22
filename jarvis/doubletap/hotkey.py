@@ -233,13 +233,22 @@ def start_listener(on_fire, key: str | None = None, interval_ms: int | None = No
     except Exception as e:  # pragma: no cover
         return None, f"AppKit unavailable: {e}"
 
+    stats = {"events": 0, "flag_events": 0, "fires": 0, "last_event": None, "error": None}
+
     def handle(ev):
         try:
             tup = event_tuple(ev)
+            stats["events"] += 1
+            stats["last_event"] = time.time()
+            if tup is not None and tup[0] == "flags":
+                stats["flag_events"] += 1
             if tup is not None and detector.feed(tup):
+                stats["fires"] += 1
                 on_fire()
-        except Exception:
-            pass
+        except Exception as e:  # noqa: BLE001 — never break the monitor, but say what went wrong
+            stats["error"] = f"{type(e).__name__}: {e}"[:300]
+            import traceback
+            traceback.print_exc()
 
     def local(ev):
         handle(ev)
@@ -250,9 +259,9 @@ def start_listener(on_fire, key: str | None = None, interval_ms: int | None = No
     if g is None:
         return None, "could not install a global key monitor (Accessibility / Input Monitoring missing?)"
     loc = NSEvent.addLocalMonitorForEventsMatchingMask_handler_(mask, local)
-    write_heartbeat(key, interval_ms)
-    timer = NSTimer.scheduledTimerWithTimeInterval_repeats_block_(10.0, True,
-                                                                  lambda _t: write_heartbeat(key, interval_ms))
+    write_heartbeat(key, interval_ms, stats)
+    timer = NSTimer.scheduledTimerWithTimeInterval_repeats_block_(2.0, True,
+                                                                  lambda _t: write_heartbeat(key, interval_ms, stats))
     return ListenerHandle(detector, [m for m in (g, loc) if m is not None], timer, key, interval_ms), None
 
 
