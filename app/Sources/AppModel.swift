@@ -856,7 +856,15 @@ final class AppModel {
 
     /// Connect Gmail (address + Google app password; Jarvis checks it with Google, keeps it in the Keychain),
     /// then read it right away. Returns an error message to show, or nil.
+    /// The password only ever goes to the engine this app started itself (it reported READY on our own pipe,
+    /// so it owns the port) — never to some other process that happens to answer on 127.0.0.1.
+    var engineIsOurs: Bool { if case .ready(external: false) = backendState { return true } else { return false } }
+
     func connectGmail(address: String, appPassword: String) async -> String? {
+        guard engineIsOurs else {
+            return "Jarvis isn't running its own engine right now (something else is answering on its port), so it "
+                + "won't send your password. Quit other copies of Jarvis and reopen it."
+        }
         do {
             let r: GmailStatus = try await api.put("/api/gmail", ["address": address, "app_password": appPassword],
                                                    timeout: 40)
@@ -874,7 +882,8 @@ final class AppModel {
 
     /// The engine keeps the Gmail app password in memory only: hand it over whenever the engine (re)starts.
     func unlockGmail() async {
-        guard let s: GmailStatus = try? await api.get("/api/gmail"), let a = s.address, s.connected == true,
+        guard engineIsOurs, let s: GmailStatus = try? await api.get("/api/gmail"), let a = s.address,
+              s.connected == true,
               let pw = Keychain.read(service: Keychain.gmailService, account: a) else { return }
         struct OK: Decodable { var ok: Bool? }
         _ = try? await api.post("/api/gmail/session", ["address": a, "app_password": pw], as: OK.self)

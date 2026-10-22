@@ -24,8 +24,9 @@ enum Keychain {
         let match: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: service,
                                     kSecAttrAccount as String: account]
-        let update = SecItemUpdate(match as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if update == errSecSuccess { return true }
+        // always a fresh item: an existing one (e.g. made by another tool) could carry a looser access list,
+        // and updating it would keep that list; a new item made here trusts only Jarvis.app
+        SecItemDelete(match as CFDictionary)
         var add = match
         add[kSecValueData as String] = data
         add[kSecAttrLabel as String] = service
