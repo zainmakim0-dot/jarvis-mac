@@ -41,7 +41,8 @@ def now() -> float:
 DEFAULTS: dict = {
     # Which sources the overnight run reads. "demo" is a synthetic persona for trying Jarvis out.
     "sources": {
-        "mail": True,
+        "mail": False,              # Apple Mail; off: Gmail is read directly
+        "gmail": True,              # needs gmail.address + an app password in the Keychain
         "messages": True,
         "notes": True,
         "calendar": False,          # Apple Calendar (EventKit); off: Google Calendar is read directly
@@ -50,6 +51,8 @@ DEFAULTS: dict = {
         "screenshots": True,
         "demo": False,
     },
+    # Gmail over IMAP (imap.gmail.com) with a Google app password kept in the Keychain.
+    "gmail": {"address": ""},
     # Google Calendar: each calendar's "Secret address in iCal format" (Settings › Integrate calendar).
     "google_calendar": {"ics_urls": []},
     "files": {

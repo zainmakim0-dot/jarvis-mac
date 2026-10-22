@@ -66,10 +66,13 @@ class SecurityCLI:
                 pass
         return out
 
-    def set(self, service: str, account: str, secret: str) -> None:
+    def set(self, service: str, account: str, secret: str, locked: bool = True) -> None:
+        """locked=True: no app may read it without a macOS prompt (the payment card). locked=False: readable
+        by the `security` tool without a prompt (the Gmail app password, which overnight runs need unattended)."""
         hexed = secret.encode("utf-8").hex()
+        trust = '-T "" ' if locked else ""
         cmd = (f'add-generic-password -U -s "{self._check_name(service)}" -a "{self._check_name(account)}" '
-               f'-l "{service}" -D "Jarvis payment card" -j "Saved by Jarvis on this Mac" -T "" -X {hexed}\n')
+               f'-l "{service}" -D "{self._check_name(service)}" -j "Saved by Jarvis on this Mac" {trust}-X {hexed}\n')
         # -T "": no app is trusted to read it silently — not even /usr/bin/security, so no other program can
         # fetch it behind your back. Every read (only at the moment Jarvis types an approved card) shows a
         # macOS Keychain prompt.
@@ -96,7 +99,7 @@ class MemoryKeychain:
     def get(self, service, account):
         return self.items.get((service, account))
 
-    def set(self, service, account, secret):
+    def set(self, service, account, secret, locked=True):
         self.items[(service, account)] = secret
 
     def delete(self, service, account):

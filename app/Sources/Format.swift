@@ -93,6 +93,8 @@ enum Format {
         switch s {
         case "demo": return "Demo persona"
         case "calendar": return "Apple Calendar"
+        case "mail": return "Apple Mail"
+        case "gmail": return "Gmail"
         case "google_calendar": return "Google Calendar"
         default: return humanize(s)
         }

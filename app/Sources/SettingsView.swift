@@ -90,6 +90,77 @@ struct SettingsGroup<Content: View>: View {
 
 // MARK: - Sources
 
+/// Gmail over IMAP with a Google app password (checked with Google, then kept in the Keychain).
+struct GmailRow: View {
+    @Environment(AppModel.self) private var model
+    let source: SourceRow
+    @State private var address = ""
+    @State private var password = ""
+    @State private var busy = false
+    @State private var error: String?
+
+    private var connected: Bool { model.gmail?.connected ?? false }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SettingRow(icon: KindStyle.source("gmail"), title: "Gmail", subtitle: subtitle,
+                       subtitleColor: problem ? Theme.warning : nil) {
+                if connected {
+                    Button("Disconnect") { model.disconnectGmail() }
+                        .buttonStyle(PillButtonStyle(kind: .plain))
+                }
+            }
+            if !connected {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Jarvis reads Gmail directly (read-only — nothing is marked read or changed). Turn on 2-Step Verification, create an app password named “Jarvis”, and paste it here. It’s kept in your Keychain.")
+                        .font(.caption11).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    PanelTextField(placeholder: "you@gmail.com", text: $address)
+                    HStack(spacing: 6) {
+                        SecureField("App password (16 letters)", text: $password)
+                            .textFieldStyle(.plain).font(.body13)
+                            .padding(.horizontal, 9).padding(.vertical, 6)
+                            .background(RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: .textBackgroundColor)))
+                            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.secondary.opacity(0.25)))
+                            .onSubmit(connect)
+                        Button(action: connect) {
+                            if busy { ProgressView().controlSize(.mini) } else { Text("Connect") }
+                        }
+                        .buttonStyle(PillButtonStyle(kind: .prominent))
+                        .disabled(busy || !address.contains("@") || password.filter { !$0.isWhitespace }.count != 16)
+                    }
+                    Button("Create an app password") {
+                        _ = SafeOpen.link(URL(string: "https://myaccount.google.com/apppasswords")!)
+                    }
+                    .buttonStyle(.link).font(.caption11)
+                    if let error { Banner(tone: .error, text: error) }
+                }
+                .padding(.leading, 46).padding(.trailing, 12).padding(.bottom, 8)
+            }
+        }
+        .task { await model.refreshGmail() }
+    }
+
+    private func connect() {
+        guard !busy else { return }
+        busy = true
+        error = nil
+        Task {
+            error = await model.connectGmail(address: address.trimmingCharacters(in: .whitespaces), appPassword: password)
+            busy = false
+            if error == nil { password = "" }
+        }
+    }
+
+    private var problem: Bool { connected && ["unavailable", "error"].contains(source.status ?? "") }
+
+    private var subtitle: String {
+        guard connected, let a = model.gmail?.address else { return "Not connected" }
+        if problem { return source.detail ?? "Couldn't read it" }
+        return "\(a) · \(source.items ?? 0) emails"
+    }
+}
+
 /// Google Calendar is read from each calendar's secret iCal address (no Google sign-in needed).
 struct GoogleCalendarRow: View {
     @Environment(AppModel.self) private var model
@@ -171,6 +242,8 @@ struct SourcesSection: View {
                 if i > 0 { RowDivider(inset: 46) }
                 if s.name == "google_calendar" {
                     GoogleCalendarRow(source: s)
+                } else if s.name == "gmail" {
+                    GmailRow(source: s)
                 } else {
                 SettingRow(icon: KindStyle.source(s.name), title: Format.sourceName(s.name),
                            subtitle: subtitle(s), subtitleColor: problem(s) ? Theme.warning : nil) {

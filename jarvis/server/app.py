@@ -912,6 +912,43 @@ def create_app(port: int | None = None) -> FastAPI:
             store.log_activity("settings", "Removed the saved payment card")
         return {"card": None, "deleted": bool(gone)}
 
+    # ------------------------------------------------------------ Gmail (IMAP + app password)
+
+    @app.get("/api/gmail")
+    def gmail_status():
+        from ..connectors import gmail as G
+        addr = G.address()
+        st = store.source_state("gmail")
+        return {"connected": bool(addr), "address": addr or None, "status": st.get("status"),
+                "detail": st.get("detail"), "items": store.counts_by_source().get("gmail", 0),
+                "app_password_url": "https://myaccount.google.com/apppasswords"}
+
+    @app.put("/api/gmail")
+    async def gmail_connect(request: Request):
+        from starlette.concurrency import run_in_threadpool
+        from ..connectors import gmail as G
+        body = await _body(request)
+        addr, pw = body.get("address"), body.get("app_password")
+        if not isinstance(addr, str) or not isinstance(pw, str):
+            raise HTTPException(400, "Send your Gmail address and the app password")
+        try:
+            await run_in_threadpool(G.save_credentials, addr, pw)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+        except G.GmailError as e:
+            raise HTTPException(400, str(e)) from None
+        except Exception as e:  # noqa: BLE001 — never echo anything that might contain the password
+            raise HTTPException(500, f"Couldn't save the Gmail connection ({type(e).__name__})") from None
+        store.log_activity("settings", "Connected Gmail")
+        return gmail_status()
+
+    @app.delete("/api/gmail")
+    def gmail_disconnect():
+        from ..connectors import gmail as G
+        G.forget_credentials()
+        store.log_activity("settings", "Disconnected Gmail")
+        return gmail_status()
+
     @app.get("/api/workflows")
     def workflows():
         wf = _call("Workflows", _workflows)

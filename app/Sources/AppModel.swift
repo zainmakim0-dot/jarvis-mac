@@ -848,6 +848,34 @@ final class AppModel {
         }
     }
 
+    var gmail: GmailStatus?
+
+    func refreshGmail() async {
+        gmail = try? await api.get("/api/gmail")
+    }
+
+    /// Connect Gmail (address + Google app password; Jarvis checks it with Google, keeps it in the Keychain),
+    /// then read it right away. Returns an error message to show, or nil.
+    func connectGmail(address: String, appPassword: String) async -> String? {
+        do {
+            let r: GmailStatus = try await api.put("/api/gmail", ["address": address, "app_password": appPassword],
+                                                   timeout: 40)
+            gmail = r
+            await refreshStatus(full: true)
+            runOvernight(message: "Reading your Gmail now. The first time takes a while.")
+            return nil
+        } catch {
+            return (error as? APIError)?.message ?? error.localizedDescription
+        }
+    }
+
+    func disconnectGmail() {
+        Task {
+            gmail = try? await api.delete("/api/gmail")
+            await refreshStatus(full: true)
+        }
+    }
+
     /// Connect Google Calendar through its secret iCal address(es), then read it right away.
     func setGoogleCalendar(_ urls: [String]) {
         Task {

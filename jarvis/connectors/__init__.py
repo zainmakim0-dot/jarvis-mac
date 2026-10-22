@@ -17,6 +17,7 @@ from .. import config, store
 
 MODULES = {
     "mail": ("mail", "MailConnector"),
+    "gmail": ("gmail", "GmailConnector"),
     "messages": ("messages", "MessagesConnector"),
     "notes": ("notes", "NotesConnector"),
     "calendar": ("calendar", "CalendarConnector"),

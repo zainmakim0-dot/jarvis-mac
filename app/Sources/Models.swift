@@ -276,6 +276,15 @@ struct ProfileResponse: Codable, Sendable {
     var facts: [ProfileFact]
 }
 
+struct GmailStatus: Codable, Hashable, Sendable {
+    var connected: Bool?
+    var address: String?
+    var status: String?
+    var detail: String?
+    var items: Int?
+    var app_password_url: String?
+}
+
 struct GoogleCalendarSettings: Codable, Hashable, Sendable {
     var ics_urls: [String]?
 }

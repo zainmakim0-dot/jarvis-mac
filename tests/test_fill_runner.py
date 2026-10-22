@@ -295,7 +295,7 @@ def test_no_saved_card(fake_llm, page):
 
 def test_cvc_field_typing_becomes_the_pause(fake_llm, page):
     card.save_card(NUMBER, "Zain Makim", "08/29")
-    script(fake_llm, [T(6, "123"), T(6, "123")])
+    script(fake_llm, [T(6, "CVC-7Q4"), T(6, "CVC-7Q4")])   # a value no timestamp can contain
     tid = _fill_task()
     assert runner.run_task(tid) == "awaiting_approval"
     t = store.get_task(tid)
@@ -304,7 +304,7 @@ def test_cvc_field_typing_becomes_the_pause(fake_llm, page):
     assert runner.approve(tid, True) == "done"        # second attempt is refused, then done (CVC already asked)
     t = store.get_task(tid)
     assert any("already did" in (s["observation"] or "") for s in t["steps"])
-    assert page["ex"].fields[6]["value"] == "" and "123" not in json.dumps(t)
+    assert page["ex"].fields[6]["value"] == "" and "CVC-7Q4" not in json.dumps(t)
 
 
 def test_cvc_placeholder_is_never_typed(fake_llm, page):

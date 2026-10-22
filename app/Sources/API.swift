@@ -56,8 +56,9 @@ final class API: @unchecked Sendable {
         try await request("PATCH", path, body: body, timeout: 20)
     }
 
-    func put<T: Decodable>(_ path: String, _ body: [String: Any], as: T.Type = T.self) async throws -> T {
-        try await request("PUT", path, body: body, timeout: 20)
+    func put<T: Decodable>(_ path: String, _ body: [String: Any], as: T.Type = T.self,
+                           timeout: TimeInterval = 20) async throws -> T {
+        try await request("PUT", path, body: body, timeout: timeout)
     }
 
     func delete<T: Decodable>(_ path: String, as: T.Type = T.self) async throws -> T {

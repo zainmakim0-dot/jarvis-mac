@@ -33,7 +33,7 @@ def fixtures(tmp_path, monkeypatch):
     monkeypatch.setattr(screenshots, "screenshot_folder", lambda: shots)
     monkeypatch.setattr(screenshots, "ocr", lambda p: ["Order confirmed", "#A1B2C3"])
     config.save_settings({"files": {"folders": [str(docs)], "max_bytes": 10_000},
-                          "sources": {s: True for s in SOURCES} | {"demo": False, "google_calendar": False}})
+                          "sources": {s: True for s in SOURCES} | {"demo": False, "google_calendar": False, "gmail": False}})
     return tmp_path
 
 
