@@ -84,6 +84,13 @@ WORKFLOWS: dict[str, dict] = {
                  "is the user's call — when such a step is next, do it and Jarvis asks the user for approval "
                  "first. When the goal is reached, reply done with the result."),
         "executor": "screen",
+        # Fill with Jarvis (params.fill): the same takeover, but it fills fields and never submits.
+        "fill_goal": ("{goal} You are controlling the user's real Mac — the real mouse pointer and keyboard — "
+                      "in {app} only, while the user watches. Work one field at a time: type into a field with "
+                      "its ref (one type action per field), using the exact values from the USER PROFILE. Skip "
+                      "fields you have no data for, password fields and the security code. Never press Return and "
+                      "never click Pay, Buy, Place order, Submit or Continue. When every field you can fill is "
+                      "filled, reply done listing what you filled."),
     },
 }
 
@@ -101,7 +108,15 @@ def _render(template: str, params: dict) -> str:
 
 def goal_for(kind: str, params: dict) -> str:
     w = WORKFLOWS.get(kind) or WORKFLOWS["custom"]
+    if kind == "takeover" and is_fill(params) and w.get("fill_goal"):
+        return _render(w["fill_goal"], dict(params, app=(params or {}).get("app") or "the browser"))
     return _render(w["goal"], params)
+
+
+def is_fill(params: dict | None) -> bool:
+    """A "Fill with Jarvis" takeover (fills a web form, never submits)."""
+    v = (params or {}).get("fill")
+    return v is True or str(v).lower() in ("true", "1", "yes")
 
 
 def start_url_for(kind: str, params: dict) -> str | None:
@@ -127,6 +142,8 @@ def title_for(kind: str, params: dict) -> str:
     if kind == "desktop":
         g = (p.get("goal") or "").strip()
         return f"{p.get('app') or 'Mac app'}: {g[:60]}" if g else f"Use {p.get('app') or 'a Mac app'}"
+    if kind == "takeover" and is_fill(p):
+        return f"Fill the form in {p.get('app') or 'the browser'}" + (f" on {p['host']}" if p.get("host") else "")
     if kind == "takeover":
         g = " ".join(str(p.get("goal") or "").split())
         return f"Take over: {g[:70]}{'…' if len(g) > 70 else ''}"

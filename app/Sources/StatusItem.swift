@@ -182,6 +182,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             t.isEnabled = model.isReady
             t.toolTip = "Tell Jarvis what to do on your Mac; it uses your mouse and keyboard while you watch"
             menu.addItem(t)
+            let browser = model.previousBrowser
+            let f = entry(browser.map { "Fill This Form in \($0)" } ?? "Fill This Form", #selector(fillForm))
+            f.isEnabled = model.isReady && browser != nil && model.fillEnabled
+            f.toolTip = "Jarvis fills the form in your browser with your details and stops before submitting or paying"
+            menu.addItem(f)
         }
         menu.addItem(.separator())
 
@@ -255,6 +260,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc private func openPanel() { onOpen?() }
     @objc private func takeOver() { onTakeOver?() }
+    @objc private func fillForm() { model.fillThisForm() }
     @objc private func stopTakeover() { model.stopTakeover() }
     @objc private func pauseTakeover() { model.pauseTakeover() }
     @objc private func resumeTakeover() { model.resumeTakeover() }

@@ -231,6 +231,33 @@ def needs_approval(action, element) -> str | None   # reason, using settings.age
   API: `POST /api/takeover {goal, app?, allow_keyboard?}`, `POST /api/takeover/stop`,
   `POST /api/takeover/pause`, `GET /api/takeover`, `/api/status` → `takeover: {active, task_id,
   step, paused, waiting, state}`.
+- **Fill with Jarvis** (`jarvis/fill/`, settings `fill.enabled` / `fill.button`): the engine's form watcher
+  (`fill.attach()`, hosted by `server/backend.py` like Double Tap) polls the front *browser* (Safari, Chrome,
+  Arc, Brave, Edge, Firefox, Orion, Vivaldi — by bundle id) every ~1.5 s on a background thread: one bounded AX
+  walk of the focused window (≤1,800 nodes, 0.7 s, 0.3 s AX messaging timeout; Chromium gets
+  `AXManualAccessibility`), then cheap re-checks of the known fields. Text fields inside the web area are
+  classified by `fields.classify_field(label, placeholder, role, autocomplete, identifier)` (email, name,
+  first/last, phone, company, address lines, city, state, zip, country, card number / expiry / name, cvc,
+  password; search, coupon, gift-card, one-time-code fields are None). ≥2 visible empty non-password fields →
+  a form. Values are only tested for emptiness; nothing about pages is logged; `/api/status` → `fill`
+  reports counts and kinds only. The floating non-activating pill "⟡ Fill with Jarvis" (`fill/button.py`) sits
+  at the bottom-right of the browser window, hides when another app comes to the front, the form goes away or
+  the page changes, and its × hides it for that page (window title + host). Never while a takeover runs.
+  Clicking it (or `POST /api/fill {app?}`, or "Fill this form" in the menu bar app, which targets the browser
+  you were in) starts a takeover with `params {goal, app: <browser>, fill: true, host, card, cvc}`: the goal
+  names the browser and page, lists the detected fields (label = kind) and uses the takeover's `fill_goal`
+  (fill fields, never submit). **Card data**: number, name, expiry, billing ZIP live only in the login Keychain
+  (generic password "Jarvis payment card", via `/usr/bin/security`, secret on stdin; `fill/card.py`, adapter
+  faked in tests); never a CVC. The model only sees placeholders (`{{card_number}}`, `{{card_expiry}}`,
+  `{{card_name}}`, `{{card_zip}}`) in its profile; `policy.card_reason` makes such a type action an approval
+  "Enter your card ending 4242 on <host>?" (host from the web area's AXURL); one approval covers that page's
+  card fields in that task; ScreenExecutor substitutes the real values only for approved actions, records
+  "card number (•••• 4242)", masks card numbers in observations and stops taking screenshots once card data
+  is on the page. The model's action JSON is stripped of runner-only keys (approved, card_host…). A
+  security-code field (or `{{cvc}}`, or `done` with a CVC on the form) → a pause "Type your security code,
+  then press Resume". `policy.typing_refusal`: password fields (secure or labelled) → a question instead.
+  API: `GET /api/fill/card` (masked), `PUT /api/fill/card {number, name, expiry, zip?}` (Luhn; a cvc key is
+  refused), `DELETE /api/fill/card`.
 - **Approval**: before a consequential action (policy) the runner screenshots, sets
   `status=awaiting_approval`, `pending={action, element, reason, screenshot}`, and stops.
   `approve(..., True)` performs that exact action and continues; reject → `rejected`.

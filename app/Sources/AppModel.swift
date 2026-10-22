@@ -112,6 +112,13 @@ final class AppModel {
     var linkGoalArmed = true
     var takeoverStarting = false
     var draft = DraftBox()
+    var savedCard: SavedCard?
+    var cardLoaded = false
+    var cardSaving = false
+    /// The app that was in front before Jarvis (the panel) — "Fill this form" targets it when it's a browser.
+    var previousAppName: String?
+    var previousAppBundle: String?
+    @ObservationIgnored private var activationObserver: Any?
     var loginItemEnabled = SMAppService.mainApp.status == .enabled
     var loginItemNeedsApproval = SMAppService.mainApp.status == .requiresApproval
 
@@ -133,7 +140,44 @@ final class AppModel {
     init(api: API, backend: Backend?) {
         self.api = api
         self.backend = backend
+        trackFrontApp()
     }
+
+    /// Remember the last app (other than Jarvis) that came to the front.
+    private func trackFrontApp() {
+        if let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier != Bundle.main.bundleIdentifier {
+            previousAppName = front.localizedName
+            previousAppBundle = front.bundleIdentifier
+        }
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let name = app?.localizedName, bundle = app?.bundleIdentifier
+            MainActor.assumeIsolated {
+                guard let self, let bundle, bundle != Bundle.main.bundleIdentifier, bundle != "local.jarvis" else { return }
+                self.previousAppName = name
+                self.previousAppBundle = bundle
+            }
+        }
+    }
+
+    /// Browsers Fill with Jarvis works in (bundle ids, lowercased; jarvis/fill/watcher.py BROWSERS).
+    static let browserBundles: Set<String> = [
+        "com.apple.safari", "com.apple.safaritechnologypreview", "com.google.chrome", "com.google.chrome.beta",
+        "com.google.chrome.dev", "com.google.chrome.canary", "company.thebrowser.browser", "com.brave.browser",
+        "com.brave.browser.beta", "com.brave.browser.nightly", "com.microsoft.edgemac", "com.microsoft.edgemac.beta",
+        "com.microsoft.edgemac.dev", "com.microsoft.edgemac.canary", "org.mozilla.firefox",
+        "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly", "com.kagi.kagimacos", "com.kagi.kagimacos.rc",
+        "com.vivaldi.vivaldi", "org.chromium.chromium",
+    ]
+
+    /// The browser you were in before opening Jarvis, if it was one.
+    var previousBrowser: String? {
+        guard let b = previousAppBundle?.lowercased(), Self.browserBundles.contains(b) else { return nil }
+        return previousAppName
+    }
+
+    var fillEnabled: Bool { settings?.settings.fill?.enabled ?? status?.fill?.enabled ?? true }
 
     var now: Double { Date().timeIntervalSince1970 + serverOffset }
     var isReady: Bool { backendState.isReady }
@@ -335,6 +379,7 @@ final class AppModel {
         async let pr: ProfileResponse = api.get("/api/profile")
         async let dt: DoubleTapStatus = api.get("/api/doubletap/status")
         async let rc: RunCurrent = api.get("/api/runs/current")
+        async let cd: CardResponse = api.get("/api/fill/card")
         do {
             settings = try await st
             profile = try await pr.facts
@@ -344,6 +389,7 @@ final class AppModel {
         }
         doubletap = try? await dt
         runCurrent = try? await rc
+        if let c = try? await cd { savedCard = c.card; cardLoaded = true }
         if voice == nil { await loadVoice() }
         refreshLoginItem()
     }
@@ -655,6 +701,77 @@ final class AppModel {
                 if let e = error as? APIError, !e.isCancelled {
                     errors["takeover"] = e.isConnection ? "Jarvis isn't reachable right now." : e.message
                 }
+            }
+        }
+    }
+
+    /// "Fill this form": a fill-only Take Over in the browser you were just using (same as the floating button).
+    func fillThisForm() {
+        guard !takeoverStarting else { return }
+        takeoverStarting = true
+        errors["takeover"] = nil
+        var body: [String: Any] = [:]
+        if let b = previousBrowser { body["app"] = b }
+        Task {
+            defer { takeoverStarting = false }
+            do {
+                let t: TaskInfo = try await api.post("/api/fill", body, timeout: 20)
+                tasks = [t] + (tasks ?? []).filter { $0.id != t.id }
+                onTakeoverStart?()                      // close the panel and give the browser the front again
+                await refreshStatus()
+                invalidate("tasks", "status")
+            } catch {
+                if let e = error as? APIError, !e.isCancelled {
+                    errors["takeover"] = e.isConnection ? "Jarvis isn't reachable right now." : e.message
+                    if !panelOpen { flash(e.message, symbol: "exclamationmark.triangle.fill") }
+                }
+            }
+        }
+    }
+
+    // MARK: - Autofill (payment card + form settings)
+
+    func setFill(_ key: String, _ on: Bool) {
+        Task { _ = await patchSettings(["fill": [key: on]], area: "autofill"); await refreshStatus() }
+    }
+
+    func loadCard() async {
+        do {
+            let r: CardResponse = try await api.get("/api/fill/card")
+            savedCard = r.card
+            cardLoaded = true
+            errors["card"] = nil
+        } catch {
+            if let e = error as? APIError, !e.isCancelled, !e.isConnection { errors["card"] = e.message }
+        }
+    }
+
+    /// Sends the card to the engine, which writes it to the Keychain; returns an error message or nil.
+    func saveCard(number: String, name: String, expiry: String, zip: String) async -> String? {
+        cardSaving = true
+        defer { cardSaving = false }
+        do {
+            var body: [String: Any] = ["number": number, "name": name, "expiry": expiry]
+            if !zip.trimmingCharacters(in: .whitespaces).isEmpty { body["zip"] = zip }
+            let r: CardResponse = try await api.put("/api/fill/card", body)
+            savedCard = r.card
+            errors["card"] = nil
+            flash("Card saved to your Keychain", symbol: "creditcard.fill")
+            return nil
+        } catch {
+            return (error as? APIError)?.message ?? error.localizedDescription
+        }
+    }
+
+    func removeCard() {
+        Task {
+            do {
+                let r: CardResponse = try await api.delete("/api/fill/card")
+                savedCard = r.card
+                errors["card"] = nil
+                flash("Card removed from Jarvis", symbol: "creditcard")
+            } catch {
+                errors["card"] = (error as? APIError)?.message ?? error.localizedDescription
             }
         }
     }

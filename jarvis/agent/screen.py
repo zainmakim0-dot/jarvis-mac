@@ -25,6 +25,10 @@ How it differs from the desktop executor (one declared app, in the background, t
   do with Approve / Reject — buttons in a non-activating panel (no keyboard shortcuts: a global
   monitor can't swallow keys, so the key would also reach the app underneath).
 - Screenshots of the front window per step when Screen Recording is granted; skipped otherwise.
+- Payment cards (Fill with Jarvis): the model types placeholders ({{card_number}}...); act() swaps in the
+  saved card's values from the Keychain only when the runner says the user approved it, reports
+  "card number (•••• 4242)", masks card numbers in every later observation, and takes no more
+  screenshots in that task once card data is on the page.
 
 AppKit needs the main thread, so this only runs inside the Jarvis engine process (`jarvis backend`,
 started by Jarvis.app), whose main thread runs the AppKit loop. host_ready() says whether it can.
@@ -809,6 +813,9 @@ class ScreenExecutor(DesktopExecutor):
         self._web_enabled: set[int] = set()
         self._parked: dict | None = None
         self._screens = None
+        self._secret_numbers: set[str] = set()      # the card typed in this task (masked in observations)
+        self._card_typed = False                   # no screenshots once card data is on the page
+        self._page_url = None
 
     # ------------------------------------------------------------ lifecycle
     def start(self, start_url: str | None = None) -> None:
@@ -1019,10 +1026,12 @@ class ScreenExecutor(DesktopExecutor):
             el, depth = stack.pop()
             seen += 1
             role = _s(_attr(el, "AXRole"), 60)
+            if role == "AXWebArea" and self._page_url is None:
+                self._page_url = _attr(el, "AXURL")
             if role in ("AXStaticText", "AXHeading"):
                 t = _s(_attr(el, "AXValue")) or _s(_attr(el, "AXTitle")) or _s(_attr(el, "AXDescription"))
                 if t:
-                    texts.append(t)
+                    texts.append(self._mask(t))
             elif role in _INTERACTIVE and len(found) < MAX_ELEMENTS:
                 d = self._describe_screen(el, role)
                 c = d.get("center")
@@ -1045,6 +1054,12 @@ class ScreenExecutor(DesktopExecutor):
             if d.get("value"):
                 d["value"] = "••••••"
             d.setdefault("placeholder", "password")
+        elif d.get("value"):
+            d["value"] = self._mask(d["value"])
+        if role in ("AXTextField", "AXComboBox", "AXSecureTextField"):
+            ident = _s(_attr(el, "AXDOMIdentifier"), 60)
+            if ident:
+                d["identifier"] = ident
         f = d.get("frame")
         if f and f[2] > 0 and f[3] > 0:
             d["center"] = [round(f[0] + f[2] / 2), round(f[1] + f[3] / 2)]
@@ -1082,9 +1097,21 @@ class ScreenExecutor(DesktopExecutor):
                         out.append((mi, md))
         return out
 
+    def _mask(self, text):
+        if not text or not isinstance(text, str):
+            return text
+        from ..fill.card import mask_text
+        return mask_text(text, tuple(self._secret_numbers))
+
+    def page_host(self) -> str:
+        """The host of the web page in the front window (from its AXWebArea's AXURL), if any."""
+        from ..fill.watcher import host_of
+        return host_of(self._page_url)
+
     def observe(self) -> tuple[str, dict[int, dict]]:
         focus = current_focus()
         self.observed = focus
+        self._page_url = None
         self._screens = display_bounds()
         pid = focus.get("pid")
         others = [a["app"] for a in running_apps() if a["pid"] != pid and a["app"]][:14]
@@ -1218,7 +1245,7 @@ class ScreenExecutor(DesktopExecutor):
             self._sleep(0.35)
             return f"Clicked {short_label(el)}."
         if t == "type":
-            return self._type(action, el)
+            return self._type(action, el, approved=approved)
         if t == "press":
             code, mods = parse_key(action.get("key"))
             self._guard()
@@ -1252,8 +1279,24 @@ class ScreenExecutor(DesktopExecutor):
             return f"Scrolled {direction}."
         raise ActionError(f"Take Over can't do {t!r}. Use click, type, press, scroll, switch_app or open_app.")
 
-    def _type(self, action: dict, el: dict | None) -> str:
+    def _type(self, action: dict, el: dict | None, approved: bool = False) -> str:
+        from ..fill import card as _card
+        from ..fill.fields import element_kind
         text = str(action.get("text") or "")
+        if _card.wants_cvc(text):
+            raise ActionError("Jarvis never types the security code (CVC): the user types it.")
+        label = None
+        if _card.placeholders_in(text):
+            if not approved:
+                raise ActionError("Card details need the user's OK first; Jarvis asks before typing them.")
+            saved = _card.load_card()
+            if saved is None:
+                raise ActionError("No payment card is saved in Jarvis (Settings › Autofill).")
+            text, label = _card.substitute(text, saved)
+            self._secret_numbers.add(saved.number)
+            self._card_typed = True
+        if element_kind(el) == "password":
+            raise ActionError("That is a password field. Jarvis never types passwords — use ask_user.")
         if CONTROL_CHARS.search(text):
             raise ActionError("The text contains a line break, tab or other control character, which Jarvis won't "
                               "type. Type one line; to press Return use the press action (it asks the user first).")
@@ -1268,7 +1311,7 @@ class ScreenExecutor(DesktopExecutor):
             raise ActionError("No text field has the keyboard focus in the front app; click a field first (or give "
                               "type a ref).")
         fd = self._describe_screen(fax, _s(_attr(fax, "AXRole"), 60))
-        if is_secure(fd):
+        if is_secure(fd) or element_kind(fd) == "password":
             raise ActionError("The focused field is a password field. Jarvis never types passwords — use ask_user.")
         current = fd.get("value") or ""
         if isinstance(current, str) and current and fd.get("ax_role") in ("AXTextField", "AXTextArea", "AXComboBox",
@@ -1286,8 +1329,10 @@ class ScreenExecutor(DesktopExecutor):
             time.sleep(0.012)
         self._sleep(0.2)
         where = short_label(el) if el is not None else f"the focused field “{fd.get('name') or ''}”"
+        if label:
+            return f"Typed {label} into {where}."
         import json
-        return f"Typed {json.dumps(text[:120], ensure_ascii=False)} into {where}."
+        return f"Typed {json.dumps(self._mask(text)[:120], ensure_ascii=False)} into {where}."
 
     def _switch(self, t: str, want: str) -> str:
         name = safe_app_name(want)
@@ -1330,6 +1375,8 @@ class ScreenExecutor(DesktopExecutor):
 
     # ------------------------------------------------------------ screenshots, resume
     def screenshot(self, path) -> str | None:
+        if self._card_typed:
+            return None              # card data is on the page: no more screenshots in this task
         if not screen_recording_granted():
             return None
         self.pid = self.observed.get("pid") or self.pid

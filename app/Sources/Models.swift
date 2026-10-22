@@ -75,6 +75,37 @@ struct TakeoverState: Codable, Hashable, Sendable {
     var reason: String?
 }
 
+/// Fill with Jarvis: what the form watcher sees in the front browser (`/api/status` → fill; counts and kinds only).
+struct FillFields: Codable, Hashable, Sendable {
+    var count: Int?
+    var kinds: [String: Int]?
+}
+
+struct FillState: Codable, Hashable, Sendable {
+    var enabled: Bool?
+    var button: Bool?
+    var form_detected: Bool?
+    var app: String?
+    var fields: FillFields?
+    var card: Bool?
+    var cvc: Bool?
+    var dismissed: Bool?
+}
+
+/// The saved payment card as the engine reports it: never the full number (`/api/fill/card`).
+struct SavedCard: Codable, Hashable, Sendable {
+    var brand: String?
+    var last4: String?
+    var expiry: String?
+    var name: String?
+    var zip: String?
+    var label: String?
+}
+
+struct CardResponse: Codable, Sendable {
+    var card: SavedCard?
+}
+
 struct Status: Codable, Hashable, Sendable {
     var now: Double?
     var home: String?
@@ -86,6 +117,7 @@ struct Status: Codable, Hashable, Sendable {
     var paused: Bool?
     var name: String?
     var takeover: TakeoverState?
+    var fill: FillState?
     // full=true only
     var sources: [SourceRow]?
     var models: [String: ModelStatus]?
@@ -256,6 +288,11 @@ struct DoubleTapSettings: Codable, Hashable, Sendable {
     var confirm: Bool?
 }
 
+struct FillSettings: Codable, Hashable, Sendable {
+    var enabled: Bool?
+    var button: Bool?
+}
+
 struct ServerSettings: Codable, Hashable, Sendable {
     var host: String?
     var port: Int?
@@ -269,6 +306,7 @@ struct Settings: Codable, Hashable, Sendable {
     var server: ServerSettings?
     var doubletap: DoubleTapSettings?
     var google_calendar: GoogleCalendarSettings?
+    var fill: FillSettings?
 }
 
 struct SettingsResponse: Codable, Sendable {

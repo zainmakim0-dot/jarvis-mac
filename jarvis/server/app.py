@@ -437,6 +437,14 @@ def create_app(port: int | None = None) -> FastAPI:
         store.log_activity("task", f"Take Over started: {params.get('goal', '')[:120]}", {"task_id": tid})
         return tid
 
+    def _fill_status() -> dict:
+        try:
+            from ..fill import watcher
+            return watcher.status()
+        except Exception:  # noqa: BLE001
+            return {"enabled": False, "button": False, "form_detected": False, "app": None,
+                    "fields": {"count": 0, "kinds": {}}}
+
     # ------------------------------------------------------------ status
 
     def _models_status() -> dict:
@@ -513,6 +521,7 @@ def create_app(port: int | None = None) -> FastAPI:
             "paused": pause.is_paused(),
             "name": prof.get("name") or prof.get("full_name") or prof.get("first_name"),
             "takeover": _takeover_state(),
+            "fill": _fill_status(),
         }
         if full:
             out["sources"] = _sources(s)
@@ -833,6 +842,75 @@ def create_app(port: int | None = None) -> FastAPI:
     @app.get("/api/takeover")
     def takeover_status():
         return _takeover_state()
+
+    # ------------------------------------------------------------ Fill with Jarvis
+
+    @app.post("/api/fill")
+    async def fill(request: Request):
+        body = await _body(request)
+        app_name = body.get("app")
+        if app_name not in (None, ""):
+            if not isinstance(app_name, str) or len(app_name) > 60:
+                raise HTTPException(400, "app must be an app name")
+            app_name = app_name.strip()
+        else:
+            app_name = None
+
+        def run():
+            from ..fill import flow
+            try:
+                return flow.start_fill(app_name)
+            except flow.FillError as e:
+                if e.status == 503:
+                    raise Unavailable(str(e)) from e
+                raise HTTPException(e.status, str(e)) from e
+        tid = _call("Fill with Jarvis", run)
+        return JSONResponse(_get_task(tid), 201)
+
+    def _card_mod():
+        from ..fill import card
+        return card
+
+    def _keychain_call(fn):
+        card = _card_mod()
+        try:
+            return fn(card)
+        except card.KeychainError as e:
+            raise Unavailable(f"Couldn't use the Keychain: {e}") from e
+
+    @app.get("/api/fill/card")
+    def get_card():
+        return {"card": _keychain_call(lambda card: card.masked())}
+
+    @app.put("/api/fill/card")
+    async def put_card(request: Request):
+        body = await _body(request)
+        if any(k in body for k in ("cvc", "cvv", "csc", "security_code", "cvc2")):
+            raise HTTPException(400, "Jarvis never stores the security code (CVC). Leave it out; you type it yourself.")
+        unknown = set(body) - {"number", "name", "expiry", "zip"}
+        if unknown:
+            raise HTTPException(400, "Unknown card field: " + ", ".join(sorted(unknown)))
+        for k in ("number", "name", "expiry", "zip"):
+            if k in body and body[k] is not None and not isinstance(body[k], str):
+                raise HTTPException(400, f"{k} must be text")
+        if not body.get("number") or not body.get("name") or not body.get("expiry"):
+            raise HTTPException(400, "Add the card number, the name on the card and the expiry (MM/YY)")
+
+        def save(card):
+            try:
+                return card.save_card(body["number"], body["name"], body["expiry"], body.get("zip"))
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from None
+        masked = _keychain_call(save)
+        store.log_activity("settings", f"Saved a payment card for forms ({masked['brand']} •••• {masked['last4']})")
+        return {"card": masked}
+
+    @app.delete("/api/fill/card")
+    def delete_card():
+        gone = _keychain_call(lambda card: card.delete_card())
+        if gone:
+            store.log_activity("settings", "Removed the saved payment card")
+        return {"card": None, "deleted": bool(gone)}
 
     @app.get("/api/workflows")
     def workflows():

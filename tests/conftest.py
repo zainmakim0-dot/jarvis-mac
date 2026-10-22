@@ -14,6 +14,18 @@ def jarvis_home(tmp_path, monkeypatch):
     db.reset_thread_connection()
 
 
+@pytest.fixture(autouse=True)
+def fake_keychain():
+    """No test ever touches the real macOS Keychain: the payment card lives in memory."""
+    from jarvis.fill import card, watcher
+    kc = card.MemoryKeychain()
+    card.set_keychain(kc)
+    watcher.clear()
+    yield kc
+    card.set_keychain(None)
+    watcher.clear()
+
+
 @pytest.fixture
 def fake_llm():
     """Route chat() to a scripted function and embeddings to the hash fallback.

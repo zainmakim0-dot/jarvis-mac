@@ -7,7 +7,9 @@ One accessory process (no Dock icon, no windows of its own) that
   * serves the API on 127.0.0.1:<settings.server.port> (server/app.py),
   * runs the overnight scheduler (overnight/scheduler.daemon_loop; honours the pause flag),
   * hosts Double Tap (`doubletap.app.attach()`) on its AppKit run loop when settings.doubletap.enabled,
-    attaching / detaching when that setting changes.
+    attaching / detaching when that setting changes,
+  * hosts Fill with Jarvis (`fill.attach()`: the browser form watcher + its floating button) the same
+    way, when settings.fill.enabled.
 
 macOS attributes this process's permissions (Full Disk Access, Accessibility...) to the app that
 launched it, so the user grants them once, to Jarvis.app. With --supervised it exits when that
@@ -203,6 +205,42 @@ class DoubleTapHost:
         return "Double Tap: on" if self.enabled() else "Double Tap: off"
 
 
+class FillHost:
+    """Attaches the Fill with Jarvis form watcher (+ floating button) when settings.fill.enabled."""
+
+    def __init__(self) -> None:
+        self.handle: Any = None
+        self.error: str | None = None
+
+    def enabled(self) -> bool:
+        return bool(config.load_settings().get("fill", {}).get("enabled", True))
+
+    def running(self) -> bool:
+        h = self.handle
+        return h is not None and bool(getattr(h, "running", lambda: True)())
+
+    def attach(self) -> bool:
+        if self.running():
+            return True
+        try:
+            from ..fill import attach
+            self.handle = attach()
+        except Exception as e:  # noqa: BLE001
+            self.handle = None
+            self.error = str(e) or type(e).__name__
+            return False
+        self.error = None
+        return True
+
+    def detach(self) -> None:
+        h, self.handle = self.handle, None
+        if h is not None:
+            try:
+                h.stop()
+            except Exception:  # noqa: BLE001
+                pass
+
+
 # ---------------------------------------------------------------- the process
 
 SETTINGS_POLL_SECONDS = 1.0
@@ -222,6 +260,7 @@ def main(supervised: bool = False) -> None:
     port = int(config.load_settings()["server"]["port"])
     server = ServerHost()
     doubletap = DoubleTapHost()
+    fill = FillHost()
     terminate = threading.Event()
     parent = os.getppid()
 
@@ -250,6 +289,7 @@ def main(supervised: bool = False) -> None:
             return
         terminate.set()
         doubletap.detach()
+        fill.detach()
         try:
             from ..agent import runner
             runner.shutdown(timeout=3)
@@ -282,6 +322,11 @@ def main(supervised: bool = False) -> None:
                 self.retry = getattr(self, "retry", 0) + 1
                 if self.retry % 10 == 0:
                     doubletap.error = None
+            want_fill = fill.enabled()
+            if want_fill and not fill.running() and not fill.error:
+                fill.attach()
+            elif not want_fill and fill.running():
+                fill.detach()
 
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
@@ -291,6 +336,8 @@ def main(supervised: bool = False) -> None:
     NSRunLoop.currentRunLoop().addTimer_forMode_(timer, NSRunLoopCommonModes)
     if doubletap.enabled():
         AppHelper.callAfter(doubletap.attach)
+    if fill.enabled():
+        AppHelper.callAfter(fill.attach)
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, lambda *_a: AppHelper.callAfter(shutdown))
     print(f"READY 127.0.0.1:{port}", flush=True)

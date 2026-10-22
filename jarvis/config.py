@@ -95,6 +95,11 @@ DEFAULTS: dict = {
         "model_role": "smart",      # fast for snappier, rougher drafts
         "confirm": True,            # show the draft in a panel first (Enter inserts); false inserts directly
     },
+    # Fill with Jarvis: notice web forms in your browser and offer a button that fills them (Take Over).
+    "fill": {
+        "enabled": True,            # watch the front browser for fillable forms
+        "button": True,             # show the floating "Fill with Jarvis" button
+    },
 }
 
 

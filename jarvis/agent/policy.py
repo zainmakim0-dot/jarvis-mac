@@ -26,6 +26,12 @@ Rules (deliberately conservative, cheap and explainable):
   Settings › Privacy & Security need approval for every action; apps that can run commands or
   change the system (Terminal, Script Editor, System Settings...) for their first action.
 
+- Fill with Jarvis (Take Over typing): text with a saved-card placeholder ({{card_number}}...) needs
+  approval naming the site — "Enter your card ending 4242 on shop.example.com?" (card_reason; the
+  runner lets one approval cover the card fields of that page in that task). Typing into a field that
+  is a password (AXSecureTextField or classified as one) is refused: the runner asks the user instead
+  (typing_refusal).
+
 `element` is the observation dict for the target (web: role, name, type, value, href, submit,
 form={method, action, submit_name}; desktop: role, name, value). It may be None.
 """
@@ -309,12 +315,42 @@ def is_desktop(element: dict | None, executor: str | None = None) -> bool:
     return executor in ("desktop", "screen") or bool(el.get("ax_role")) or str(el.get("tag") or "").startswith("AX")
 
 
+def card_reason(action: dict) -> str | None:
+    """Typing a saved card's details ({{card_…}} placeholders) needs the user's OK, naming the site.
+    The runner puts the card's last four digits and the page's host on the action (card_last4 / card_host)."""
+    from ..fill.card import placeholders_in
+    if (action.get("type") or "").lower() != "type" or not placeholders_in(action.get("text")):
+        return None
+    last4 = str(action.get("card_last4") or "").strip()
+    host = str(action.get("card_host") or "").strip()
+    where = host or (f"this page in {action['app']}" if action.get("app") else "this page")
+    return f"Enter your card ending {last4} on {where}?" if last4 else f"Enter your saved card on {where}?"
+
+
+def typing_refusal(action: dict, element: dict | None) -> str | None:
+    """Take Over never types into a password field (secure, or labelled like one): ask the user instead."""
+    if (action or {}).get("type") != "type" or not element:
+        return None
+    from ..fill.fields import element_kind
+    secure = bool(element.get("secure")) or "AXSecureTextField" in (element.get("ax_role"), element.get("subrole"),
+                                                                     element.get("tag"))
+    if not secure and element_kind(element) != "password":
+        return None
+    name = (element.get("name") or element.get("placeholder") or "password").strip()[:60]
+    return (f"Jarvis doesn't type passwords. Please type it yourself into “{name}”, then reply here "
+            "(for example “done”) and Jarvis will carry on.")
+
+
 def needs_approval(action: dict, element: dict | None, executor: str | None = None) -> str | None:
     """`executor` ("web" | "desktop") is optional; desktop elements are also recognised by their AX role."""
     if not action:
         return None
     kind = (action.get("type") or "").lower()
     el = element or {}
+    if kind == "type":
+        r = card_reason(action)
+        if r:
+            return r
     if kind in NEVER:
         return None
 

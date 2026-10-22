@@ -34,6 +34,7 @@ struct TakeOverBox: View {
                               || (model.linkGoal != nil && !model.linkGoalArmed))
                     .help("Jarvis takes over in 3 seconds; press esc to stop")
                 }
+                fillRow
                 if model.linkGoal != nil {
                     Label("Filled in from a link — read it carefully. Only the Take Over button starts it (Return won’t).",
                           systemImage: "link.badge.plus")
@@ -56,6 +57,24 @@ struct TakeOverBox: View {
         .onChange(of: model.focusTakeoverToken) { _, _ in focused = true }
         .onChange(of: model.unfocusTakeoverToken) { _, _ in focused = false }
         .onAppear { if model.focusTakeoverToken > 0 && model.linkGoal == nil { focused = true } }
+    }
+
+    /// "Fill this form": a fill-only Take Over in the browser you were in before opening Jarvis.
+    private var fillRow: some View {
+        let browser = model.previousBrowser
+        return HStack(spacing: 8) {
+            Button { model.fillThisForm() } label: {
+                Label(browser.map { "Fill this form in \($0)" } ?? "Fill this form",
+                      systemImage: "rectangle.and.pencil.and.ellipsis")
+            }
+            .buttonStyle(PillButtonStyle(kind: .secondary))
+            .disabled(browser == nil || model.takeoverStarting || !model.isReady || !model.fillEnabled)
+            .help(browser == nil ? "Open a form in Safari, Chrome or another browser first"
+                                 : "Jarvis fills the form with your details and stops before submitting or paying")
+            Text(browser == nil ? "Open a form in your browser first" : "Your details, never submitted")
+                .font(.caption11).foregroundStyle(.tertiary).lineLimit(1)
+            Spacer(minLength: 0)
+        }
     }
 
     private var activeRow: some View {

@@ -58,6 +58,10 @@ log = logging.getLogger("jarvis.agent")
 FINAL = {"done", "failed", "cancelled", "rejected"}
 BOOKKEEPING = {"user_answer", "user_decision", "paused", "resumed"}
 REPORT_PENDING = {"review", "report"}   # expense_report awaiting the user's review (B uses "review")
+# Keys only the runner may put on an action (the model's JSON is stripped of them).
+RESERVED_KEYS = {"approved", "approval", "preapproved", "interrupted", "replay", "card", "card_host", "card_last4",
+                 "by", "after"}
+CVC_REASON = "Type your security code, then press Resume"
 MAX_CONSECUTIVE_ERRORS = 4
 JSON_RETRIES = 2
 
@@ -527,6 +531,17 @@ class _Ctx:
         self.parked_total = 0.0
         self.focus_changes = 0
         self.max_seconds = _takeover_minutes() * 60 if self.kind == "screen" else None
+        # Fill with Jarvis: the model gets card placeholders ({{card_number}}...), never card values
+        self.fill = self.kind == "screen" and workflows.is_fill(self.params)
+        self.card_saved = False
+        if self.fill:
+            try:
+                from ..fill import card as _card
+                entries = _card.profile_entries()
+                self.card_saved = bool(entries)
+                self.profile = dict(self.profile, **entries)
+            except Exception:  # noqa: BLE001
+                pass
 
     def active_seconds(self) -> float:
         return time.monotonic() - self.started - self.parked_total
@@ -685,9 +700,13 @@ def _repeats(steps: list[dict], action: dict) -> int:
 
 
 def _step(c: _Ctx, thought: str, action: dict, elements: dict, steps: list[dict]) -> str | None:
+    action = {k: v for k, v in action.items() if k not in RESERVED_KEYS}   # the model can't pre-approve anything
     t = action["type"]
     n = _next_n(c.tid)
 
+    if t == "done" and c.fill and _truthy(c.params.get("cvc")) and c.card_saved and not _cvc_asked(steps):
+        summary = str(action.get("summary") or thought or "Filled in the form.")
+        return _cvc_pause(c, thought, then_done=summary)
     if t == "done":
         push = _done_pushback(c, steps, elements)
         if push:
@@ -717,10 +736,14 @@ def _step(c: _Ctx, thought: str, action: dict, elements: dict, steps: list[dict]
             c.ex.set_step(thought or prompt.describe_action(action))
         if t == "type":
             from .screen import secure_field_question
-            q = secure_field_question(action, el if el is not None else c.ex.focused())
+            target = el if el is not None else c.ex.focused()
+            q = secure_field_question(action, target) or policy.typing_refusal(action, target)
             if q:
                 return _pause(c, n, thought, {"type": "ask_user", "question": q, "app": front.get("app")}, None, None,
                               "question")
+            r, action = _fill_typing(c, thought, action, target, steps)
+            if r is not _GO:
+                return r
     if t == "type":
         known = _known_text(c.goal, c.profile, c.kb, steps, c.last_obs, c.params)
         bad = prompt.invented_data(str(action.get("text") or ""), known, el)
@@ -732,6 +755,9 @@ def _step(c: _Ctx, thought: str, action: dict, elements: dict, steps: list[dict]
             return None
 
     reason = policy.needs_approval(action, el, executor=c.kind)
+    card_ok = False
+    if reason and action.get("card") and _card_covered(steps, action.get("card_host")):
+        reason, card_ok = None, True       # you approved the card on this page already (this task)
     if not reason and c.kind == "desktop" and t not in ("extract", "wait", "ask_user", "done", "fail"):
         reason = _sensitive_app_reason(c, steps)
     if not reason and c.kind == "screen" and t not in ("extract", "wait", "ask_user", "done", "fail", "open_app",
@@ -755,7 +781,7 @@ def _step(c: _Ctx, thought: str, action: dict, elements: dict, steps: list[dict]
         c.extra = (f"You have already done “{prompt.describe_action(action)}” {_repeats(steps, action)} times in a "
                    "row. It is not helping — do something different.")
     try:
-        note = c.ex.act(action, el, approved=approved)
+        note = c.ex.act(action, el, approved=approved or card_ok)
         c.errors = 0
         c.focus_changes = 0
     except HumanOverride as e:
@@ -782,6 +808,100 @@ def _step(c: _Ctx, thought: str, action: dict, elements: dict, steps: list[dict]
         note = "Pre-approved (you approved this expense report). " + note
     store.add_task_step(c.tid, thought, action, note, _shot(c, n))
     return None
+
+
+_GO = object()
+
+
+def _truthy(v) -> bool:
+    return v is True or str(v).strip().lower() in ("true", "1", "yes")
+
+
+def _cvc_asked(steps: list[dict]) -> bool:
+    return any(isinstance(s.get("action"), dict) and s["action"].get("type") == "paused"
+               and s["action"].get("by") == "cvc" for s in steps)
+
+
+def _card_covered(steps: list[dict], host: str | None) -> bool:
+    """One approval covers the card fields of that page (host) for the rest of the task."""
+    for s in steps:
+        a = s.get("action") if isinstance(s.get("action"), dict) else {}
+        if a.get("approved") and a.get("card") and (a.get("card_host") or "") == (host or ""):
+            return True
+    return False
+
+
+def _page_host(c: _Ctx) -> str:
+    h = ""
+    try:
+        if c.ex is not None and hasattr(c.ex, "page_host"):
+            h = c.ex.page_host() or ""
+    except Exception:  # noqa: BLE001
+        h = ""
+    return h or str(c.params.get("host") or "")
+
+
+def _fill_typing(c: _Ctx, thought: str, action: dict, target: dict | None, steps: list[dict]):
+    """Take Over typing rules for forms: the security code is the user's (a pause), card placeholders
+    go only into card fields and get card_host / card_last4 for the approval. Returns (_GO, action) to
+    carry on, or (result, action) when the step ended here."""
+    from ..fill import card as _card
+    from ..fill.fields import CARD_KINDS, LABELS, element_kind
+    from .executor import short_label
+    text = str(action.get("text") or "")
+    kind = element_kind(target)
+    if kind == "cvc" or _card.wants_cvc(text):
+        if _cvc_asked(steps):
+            msg = ("The user types the security code themselves and already did. Leave that field alone and carry "
+                   "on with the other fields (or reply done).")
+            store.add_task_step(c.tid, thought, dict(action, text="(not typed)"), f"Error: {msg}", None)
+            c.extra = msg
+            return None, action
+        return _cvc_pause(c, thought, then_done=None), action
+    keys = _card.placeholders_in(text)
+    if not keys:
+        return _GO, action
+    problem = None
+    the = _card.masked()            # the summary: reading the real card (Keychain) only happens at type time
+    if the is None:
+        problem = "No payment card is saved in Jarvis (Settings › Autofill), so leave the card fields empty."
+    else:
+        allowed = {None} | CARD_KINDS
+        if "card_zip" in keys:
+            allowed |= {"zip"}
+        if "card_name" in keys:
+            allowed |= {"name", "first_name", "last_name"}
+        if kind not in allowed:
+            problem = (f"{short_label(target)} is the {LABELS.get(kind, kind)} field, not a card field. Type card "
+                       "placeholders only into the card fields.")
+    if problem:
+        c.errors += 1
+        store.add_task_step(c.tid, thought, action, f"Error: {problem}", None)
+        c.extra = problem
+        if c.errors >= MAX_CONSECUTIVE_ERRORS:
+            return _set_status(c.tid, "failed", pending=None, result=f"Stopped: {problem}"), action
+        return None, action
+    return _GO, dict(action, card=True, card_host=_page_host(c), card_last4=the["last4"])
+
+
+def _cvc_pause(c: _Ctx, thought: str, then_done: str | None) -> str | None:
+    """The security code is never stored or typed by Jarvis: give the Mac back until you've typed it."""
+    ctl = c.sess.control
+    if ctl is not None:
+        ctl.request_pause(CVC_REASON)
+    front = getattr(c.ex, "observed", None) or {}
+    pending = {"type": "paused", "reason": CVC_REASON, "cvc": True, "app": front.get("app"),
+               "title": front.get("window_title"), "screenshot": None,
+               "summary": "Type your card’s security code into the form yourself, then press Resume"}
+    if then_done:
+        pending["then_done"] = then_done[:500]
+    store.add_task_step(c.tid, thought or None, {"type": "paused", "by": "cvc"},
+                        CVC_REASON + " (Jarvis never stores or types it).", None)
+    st = _set_status(c.tid, "awaiting_approval", pending=pending)
+    if st == "cancelled":
+        return "cancelled"
+    _activity(c.tid, f"Takeover #{c.tid} is waiting for you to type the security code")
+    return _park(c, pending)
 
 
 def _empty_fields_nudge(c: _Ctx, action: dict, el: dict | None, elements: dict, steps: list[dict]) -> str | None:
@@ -942,6 +1062,8 @@ def _pause(c: _Ctx, n: int, thought: str, action: dict, el: dict | None, reason:
 def _summary(action: dict, el: dict | None) -> str:
     name = (el or {}).get("name") or ""
     t = action.get("type")
+    if action.get("card"):
+        return f"Enter your card (•••• {action.get('card_last4') or ''}) into “{name[:60] or 'the card field'}”"
     if t == "press":
         return f"Press {action.get('key')}" + (f" in {action['app']}" if action.get("app") else "")
     if t == "click" and name:
@@ -1048,6 +1170,16 @@ def _apply_decision(c: _Ctx, pending: dict, decision: dict, live: bool) -> str |
     """Perform the approved pending step (or record the answer). None = continue the loop."""
     note = decision.get("note")
     n = _next_n(c.tid)
+    if pending.get("type") == "paused" and pending.get("cvc"):
+        store.add_task_step(c.tid, "You resumed.", {"type": "resumed", "after": "cvc"},
+                            "You typed the security code and resumed.", None)
+        if pending.get("then_done"):
+            _activity(c.tid, f"Task #{c.tid} finished: {str(pending['then_done'])[:120]}")
+            return _set_status(c.tid, "done", pending=None, result=pending["then_done"])
+        _set_status(c.tid, "running", pending=None)
+        c.extra = ("The user typed the security code themselves. Don't touch that field; fill the remaining fields "
+                   "you have data for, then reply done.")
+        return None
     if pending.get("type") == "paused":
         store.add_task_step(c.tid, "You resumed.", {"type": "resumed"},
                             "You resumed. Jarvis looks at the screen again.", None)

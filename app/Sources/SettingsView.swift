@@ -23,6 +23,7 @@ struct SettingsView: View {
                     PermissionsSection()
                     OvernightSection()
                     DoubleTapSection()
+                    AutofillSection()
                     ModelsSection()
                     ProfileSection()
                     GeneralSection()
@@ -491,6 +492,212 @@ struct DoubleTapSection: View {
         if let n = r.examples_used, n > 0 { parts.append("in your voice from \(Format.plural(n, "example"))") }
         if let ms = r.ms { parts.append(String(format: "%.0f s", ms / 1000)) }
         return parts.joined(separator: " · ")
+    }
+}
+
+// MARK: - Autofill (Fill with Jarvis)
+
+struct AutofillSection: View {
+    @Environment(AppModel.self) private var model
+
+    /// The profile facts forms use (keys shared with the engine's inferred profile).
+    static let formFacts: [(key: String, title: String, placeholder: String)] = [
+        ("name", "Name", "Jane Appleseed"), ("email", "Email", "jane@example.com"), ("phone", "Phone", "+1 415 555 0100"),
+        ("address_line1", "Address", "1 Infinite Loop"), ("address_line2", "Address line 2", "Apt 4"),
+        ("city", "City", "Cupertino"), ("state", "State / region", "CA"), ("zip", "Postal code", "95014"),
+        ("country", "Country", "United States"), ("company", "Company", "Optional"),
+    ]
+
+    var body: some View {
+        let enabled = model.settings?.settings.fill?.enabled ?? model.status?.fill?.enabled ?? true
+        let button = model.settings?.settings.fill?.button ?? model.status?.fill?.button ?? true
+        VStack(alignment: .leading, spacing: 8) {
+            SettingsGroup(title: "Autofill",
+                          footer: "Fill with Jarvis types these into web forms with Take Over while you watch. It never submits or pays: you press the final button. Your card stays in this Mac’s Keychain, and Jarvis never stores the security code.") {
+                SettingRow(icon: .init(symbol: "rectangle.and.pencil.and.ellipsis", color: Theme.control),
+                           title: "Fill with Jarvis",
+                           subtitle: enabled ? "Notices forms in Safari, Chrome, Arc and other browsers" : "Off") {
+                    Switch(isOn: Binding(get: { enabled }, set: { v in
+                        model.settings?.settings.fill?.enabled = v
+                        model.setFill("enabled", v)
+                    }))
+                }
+                RowDivider(inset: 46)
+                SettingRow(icon: .init(symbol: "hand.tap.fill", color: Theme.control), title: "Floating button",
+                           subtitle: button ? "Shows “Fill with Jarvis” at the bottom right of the browser window" : "Off. Use Fill This Form in the menu instead") {
+                    Switch(isOn: Binding(get: { button }, set: { v in
+                        model.settings?.settings.fill?.button = v
+                        model.setFill("button", v)
+                    }))
+                    .disabled(!enabled)
+                }
+                RowDivider(inset: 46)
+                PaymentCardRow()
+                if let e = model.errors["autofill"] { Banner(tone: .error, text: e).padding(10) }
+            }
+            SettingsGroup(title: "Details for forms") {
+                ForEach(Array(Self.formFacts.enumerated()), id: \.element.key) { i, f in
+                    if i > 0 { RowDivider(inset: 12) }
+                    FormFactRow(key: f.key, title: f.title, placeholder: f.placeholder)
+                }
+                if let e = model.errors["profile"] { Banner(tone: .error, text: e).padding([.horizontal, .bottom], 10) }
+            }
+        }
+    }
+}
+
+struct FormFactRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.snapshotMode) private var snapshot
+    let key: String
+    let title: String
+    let placeholder: String
+    @State private var editing = false
+    @State private var text = ""
+    @State private var hovering = false
+
+    private var value: String? { model.profile?.first(where: { $0.key == key })?.value }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title).font(.body12).foregroundStyle(.secondary).frame(width: 104, alignment: .leading).lineLimit(1)
+            if editing {
+                PanelTextField(placeholder: placeholder, text: $text, onSubmit: save)
+                Button("Cancel") { editing = false }.buttonStyle(PillButtonStyle(kind: .plain))
+                Button("Save", action: save).buttonStyle(PillButtonStyle(kind: .prominent))
+            } else {
+                Text(value ?? "Not set").font(.body12).foregroundStyle(value == nil ? .tertiary : .primary)
+                    .lineLimit(1).textSelection(.enabled)
+                Spacer(minLength: 4)
+                if hovering && !snapshot || value == nil {
+                    Button { text = value ?? ""; editing = true } label: {
+                        Image(systemName: value == nil ? "plus" : "pencil")
+                    }
+                    .buttonStyle(IconButtonStyle(size: 20)).help(value == nil ? "Add" : "Edit")
+                }
+                if hovering && !snapshot, value != nil {
+                    Button { model.deleteFact(key) } label: { Image(systemName: "trash") }
+                        .buttonStyle(IconButtonStyle(size: 20)).help("Remove")
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 34)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+    }
+
+    private func save() {
+        let v = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            if v.isEmpty {
+                if value != nil { model.deleteFact(key) }
+                editing = false
+            } else if await model.saveFact(key, v) {
+                editing = false
+            }
+        }
+    }
+}
+
+/// The payment card: add / replace / remove. The number is sent once to the engine, which keeps it only in the
+/// Keychain; afterwards Jarvis shows just "Visa •••• 4242, exp 08/29". There is no security-code field on purpose.
+struct PaymentCardRow: View {
+    @Environment(AppModel.self) private var model
+    @State private var editing = false
+    @State private var number = ""
+    @State private var name = ""
+    @State private var expiry = ""
+    @State private var zip = ""
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SettingRow(icon: .init(symbol: "creditcard.fill", color: Color(nsColor: .systemGreen)), title: "Payment card",
+                       subtitle: model.savedCard?.label ?? (model.cardLoaded ? "None saved" : "Checking the Keychain…")) {
+                if !editing {
+                    if model.savedCard != nil {
+                        Button("Remove") { model.removeCard() }.buttonStyle(PillButtonStyle(kind: .plain))
+                        Button("Replace") { start() }.buttonStyle(PillButtonStyle(kind: .secondary))
+                    } else {
+                        Button("Add Card") { start() }.buttonStyle(PillButtonStyle(kind: .secondary))
+                            .disabled(!model.isReady)
+                    }
+                }
+            }
+            if editing { editor }
+            if let e = model.errors["card"] { Banner(tone: .error, text: e).padding(.horizontal, 10) }
+        }
+    }
+
+    private var editor: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            PanelTextField(placeholder: "Card number", text: $number, monospaced: true, onSubmit: save)
+            HStack(spacing: 6) {
+                PanelTextField(placeholder: "Name on card", text: $name, onSubmit: save)
+                PanelTextField(placeholder: "MM/YY", text: $expiry, monospaced: true, onSubmit: save).frame(width: 74)
+                PanelTextField(placeholder: "Billing ZIP", text: $zip, onSubmit: save).frame(width: 92)
+            }
+            HStack(spacing: 6) {
+                Text(hint).font(.caption11).foregroundStyle(hintIsProblem ? Theme.warning : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 6)
+                if model.cardSaving { ProgressView().controlSize(.mini) }
+                Button("Cancel") { clear(); editing = false }.buttonStyle(PillButtonStyle(kind: .plain))
+                Button("Save to Keychain", action: save).buttonStyle(PillButtonStyle(kind: .prominent))
+                    .disabled(!valid || model.cardSaving)
+            }
+            if let error { Banner(tone: .error, text: error) }
+        }
+        .padding(.leading, 46).padding(.trailing, 12).padding(.bottom, 10)
+    }
+
+    private var digits: String { number.filter(\.isNumber) }
+    private var luhnOK: Bool { Luhn.valid(digits) }
+    private var expiryOK: Bool { expiry.range(of: #"^\s*(0?[1-9]|1[0-2])\s*/\s*(\d{2}|\d{4})\s*$"#, options: .regularExpression) != nil }
+    private var valid: Bool { luhnOK && expiryOK && !name.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var hintIsProblem: Bool { digits.count >= 12 && !luhnOK }
+
+    private var hint: String {
+        if digits.count >= 12 && !luhnOK { return "That number doesn’t look right — check the digits." }
+        if luhnOK { return "\(Luhn.brand(digits)) •••• \(digits.suffix(4)). No security code: you type it at checkout." }
+        return "Stored only in your Keychain. Jarvis never stores the security code."
+    }
+
+    private func start() { clear(); name = model.savedCard?.name ?? ""; zip = model.savedCard?.zip ?? ""; editing = true }
+    private func clear() { number = ""; name = ""; expiry = ""; zip = ""; error = nil }
+
+    private func save() {
+        guard valid else { return }
+        Task {
+            if let e = await model.saveCard(number: digits, name: name, expiry: expiry, zip: zip) {
+                error = e
+            } else {
+                clear()
+                editing = false
+            }
+        }
+    }
+}
+
+enum Luhn {
+    static func valid(_ digits: String) -> Bool {
+        let d = digits.compactMap { $0.wholeNumberValue }
+        guard (12...19).contains(d.count) else { return false }
+        var sum = 0
+        for (i, n) in d.reversed().enumerated() {
+            if i % 2 == 1 { let x = n * 2; sum += x > 9 ? x - 9 : x } else { sum += n }
+        }
+        return sum % 10 == 0
+    }
+
+    static func brand(_ d: String) -> String {
+        if d.hasPrefix("4") { return "Visa" }
+        if let p2 = Int(d.prefix(2)), (51...55).contains(p2) { return "Mastercard" }
+        if let p4 = Int(d.prefix(4)), (2221...2720).contains(p4) { return "Mastercard" }
+        if d.hasPrefix("34") || d.hasPrefix("37") { return "Amex" }
+        if d.hasPrefix("6011") || d.hasPrefix("65") { return "Discover" }
+        return "Card"
     }
 }
 
