@@ -39,10 +39,16 @@ def decide(host: str, port: int, allowed_hosts: set[str],
     dport, dhost = netguard._dashboard()
     if port == dport and (netguard._is_loopback(h) or h == dhost.rstrip(".")):
         return None, "Jarvis's own dashboard"
-    if port in deny_loopback_ports and (netguard._is_loopback(h) or h in ("0.0.0.0", "::")):
-        return None, "the browser's own control port"
     ip = netguard._ip(h)
     addrs = [str(ip)] if ip is not None else netguard._resolve(h)
+    if port in deny_loopback_ports:
+        # by what the name resolves to (not how it's spelled), and before the allow-list
+        def _local(a):
+            x = netguard._ip(a.split("%", 1)[0])
+            x = getattr(x, "ipv4_mapped", None) or x
+            return x is None or x.is_loopback or x.is_unspecified
+        if netguard._is_loopback(h) or h in ("0.0.0.0", "::") or any(_local(a) for a in addrs):
+            return None, "the browser's own control port"
     if not addrs:
         return None, f"can't resolve {h}"
     if h in {a.lower().rstrip(".") for a in allowed_hosts if a}:

@@ -253,6 +253,7 @@ def _routed(params: dict) -> tuple[dict, dict | None]:
             p["app"] = r["app"]
         if r.get("url") and not p.get("url"):
             p["url"] = r["url"]
+            p["url_from_goal"] = True      # found in the text, not given explicitly: not a trusted start host
     p["mode"] = mode
     if mode == "app" and not p.get("app"):
         p["mode"] = mode = "web"          # no app to work in: the browser it is

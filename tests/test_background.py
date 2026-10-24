@@ -417,3 +417,20 @@ def test_cli_task_goal_posts_to_the_engine(monkeypatch, capsys):
     cli.main(["task", "add", "milk", "to", "Reminders", "--no-wait"])
     assert sent == [("POST", "/api/tasks", {"kind": "task", "params": {"goal": "add milk to Reminders"}})]
     assert "in Reminders, in the background" in capsys.readouterr().out
+
+
+def test_goal_urls_are_not_trusted_start_hosts(fake_llm):
+    from jarvis import store
+    from jarvis.agent import runner, workflows
+    tid = workflows.create_workflow_task("task", {"goal": "open http://192.168.1.1/admin and change the wifi name"})
+    t = store.get_task(tid)
+    assert t["params"].get("url_from_goal") is True
+    ex = runner._make_executor(t)
+    assert ex.trust_start_host is False and ex.allowed_hosts == set()
+
+
+def test_control_port_refused_by_resolved_address(monkeypatch):
+    from jarvis.agent import netguard, netproxy
+    monkeypatch.setattr(netguard, "_resolve", lambda h: ["127.0.0.1"])
+    addrs, why = netproxy.decide("sneaky.example.com", 9222, {"sneaky.example.com"}, deny_loopback_ports={9222})
+    assert addrs is None and "control port" in why

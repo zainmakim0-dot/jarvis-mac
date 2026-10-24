@@ -224,6 +224,7 @@ def launch(app: str, profile: Path, proxy_port: int, headless: bool = False, tim
            spawn_=None) -> LaunchedChrome:
     profile = Path(profile)
     profile.mkdir(parents=True, exist_ok=True)
+    os.chmod(profile, 0o700)            # holds the agent's sessions and the DevToolsActivePort file
     kill_profile(profile)
     port_file = profile / "DevToolsActivePort"
     try:

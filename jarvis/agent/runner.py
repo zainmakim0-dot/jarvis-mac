@@ -195,8 +195,11 @@ def _make_executor(task: dict) -> Executor:
         return DesktopExecutor(task_id=task["id"], app=(task.get("params") or {}).get("app"),
                                background=_background())
     from .web import WebExecutor
-    return WebExecutor(task_id=task["id"], start_url=workflows.start_url_for(task["kind"], task.get("params") or {}),
-                       trust_start_host=task.get("card_id") is None)
+    params = task.get("params") or {}
+    # only a start URL the user gave explicitly may open the door to this Mac / the local network
+    trusted = task.get("card_id") is None and not params.get("url_from_goal")
+    return WebExecutor(task_id=task["id"], start_url=workflows.start_url_for(task["kind"], params),
+                       trust_start_host=trusted)
 
 
 def _report_text(path: str | None, limit: int = 4000) -> str:
