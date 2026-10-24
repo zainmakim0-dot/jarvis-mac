@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// "Tell Jarvis what to do on your Mac" — the Take Over entry point (top of Tasks, and on Today).
+/// "Give Jarvis a task" — the one entry point (top of Tasks, and on Today). It works in the background;
+/// "Use my screen instead" is the explicit Take Over.
 struct TakeOverBox: View {
     @Environment(AppModel.self) private var model
     /// Today shows a smaller version: the explanation appears once you start typing.
@@ -11,10 +12,10 @@ struct TakeOverBox: View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 10) {
-                KindIcon(style: KindStyle.task("takeover"), size: 24)
+                KindIcon(style: KindStyle.task("task"), size: 24)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Take Over").font(.cardTitle)
-                    Text("Tell Jarvis what to do on your Mac").font(.caption11).foregroundStyle(.secondary)
+                    Text("Give Jarvis a task").font(.cardTitle)
+                    Text("It works in the background — keep using your Mac").font(.caption11).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
             }
@@ -22,28 +23,38 @@ struct TakeOverBox: View {
                 activeRow
             } else {
                 HStack(spacing: 8) {
-                    PanelTextField(placeholder: "e.g. In Calculator, compute 12 × 7", text: $model.takeoverGoal,
-                                   onSubmit: { model.startTakeover(viaButton: false) })
+                    PanelTextField(placeholder: "e.g. Add milk to my Reminders", text: $model.takeoverGoal,
+                                   onSubmit: { model.startTask(viaButton: false) })
                         .focused($focused)
-                    Button { model.startTakeover(viaButton: true) } label: {
-                        if model.takeoverStarting { ProgressView().controlSize(.mini) } else { Text("Take Over") }
+                    Button { model.startTask(viaButton: true) } label: {
+                        if model.takeoverStarting { ProgressView().controlSize(.mini) } else { Text("Start") }
                     }
                     .buttonStyle(PillButtonStyle(kind: .prominent, small: false))
                     .disabled(model.takeoverGoal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                               || model.takeoverStarting || !model.isReady
                               || (model.linkGoal != nil && !model.linkGoalArmed))
-                    .help("Jarvis takes over in 3 seconds; press esc to stop")
+                    .help("Jarvis works in its own browser or in the app, in the background")
+                }
+                HStack {
+                    Button("Use my screen instead") { model.startTakeover(viaButton: true) }
+                        .buttonStyle(.link)
+                        .font(.caption11)
+                        .disabled(model.takeoverGoal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                  || model.takeoverStarting || !model.isReady
+                                  || (model.linkGoal != nil && !model.linkGoalArmed))
+                        .help("Take Over: Jarvis uses your mouse and keyboard while you watch (esc stops it)")
+                    Spacer(minLength: 0)
                 }
                 fillRow
                 if model.linkGoal != nil {
-                    Label("Filled in from a link — read it carefully. Only the Take Over button starts it (Return won’t).",
+                    Label("Filled in from a link — read it carefully. Only a button starts it (Return won’t).",
                           systemImage: "link.badge.plus")
                         .font(.caption11.weight(.semibold))
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if !compact || focused || !model.takeoverGoal.isEmpty {
-                    Text("Jarvis will use your mouse and keyboard while you watch. Press esc to stop; touching the mouse pauses it. It asks before anything that sends, pays or deletes.")
+                    Text("Jarvis does it in its own browser or straight in the Mac app, without touching your screen. It asks before anything that sends, pays or deletes — and before it ever needs your screen.")
                         .font(.caption11)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

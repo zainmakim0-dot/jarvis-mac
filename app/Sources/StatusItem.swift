@@ -98,8 +98,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         guard let b = item.button else { return }
         let approvals = model.approvalsCount
         let cards = model.newCardCount
+        let background = model.backgroundCount
         let count = approvals > 0 ? approvals : cards
-        if count > 0 {
+        if approvals == 0, background > 0 {
+            // subtle: how many tasks Jarvis is working on in the background
+            let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            b.attributedTitle = NSAttributedString(string: " \(background)", attributes: [
+                .font: font, .baselineOffset: 0.5, .foregroundColor: NSColor.secondaryLabelColor])
+        } else if count > 0 {
             let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: approvals > 0 ? .semibold : .medium)
             b.attributedTitle = NSAttributedString(string: " \(count)", attributes: [.font: font, .baselineOffset: 0.5])
         } else {
@@ -130,7 +136,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         if approvals > 0 { parts.append(Format.plural(approvals, "step", "steps") + " waiting for your approval") }
         if cards > 0 { parts.append(Format.plural(cards, "new Sidekick card")) }
         if model.runActive { parts.append("overnight run in progress") }
-        if model.agentActive { parts.append("agent working") }
+        if model.backgroundCount > 0 {
+            parts.append(Format.plural(model.backgroundCount, "task") + " in the background")
+        } else if model.agentActive { parts.append("agent working") }
         if case .failed(let title, _, _) = model.backendState { parts = [title] }
         return parts.isEmpty ? "Jarvis" : "Jarvis: " + parts.joined(separator: ", ")
     }
@@ -178,7 +186,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         if model.takeoverActive {
             menu.addItem(entry("Stop Take Over", #selector(stopTakeover)))
         } else {
-            let t = entry("Take Over…", #selector(takeOver))
+            let g = entry("Give Jarvis a Task…", #selector(takeOver))
+            g.isEnabled = model.isReady
+            g.toolTip = "Jarvis does it in the background while you keep working"
+            menu.addItem(g)
+            let t = entry("Take Over (Use My Screen)…", #selector(takeOver))
             t.isEnabled = model.isReady
             t.toolTip = "Tell Jarvis what to do on your Mac; it uses your mouse and keyboard while you watch"
             menu.addItem(t)

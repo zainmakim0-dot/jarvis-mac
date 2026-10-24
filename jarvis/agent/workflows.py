@@ -72,6 +72,16 @@ WORKFLOWS: dict[str, dict] = {
                  "Jarvis will ask the user for approval first."),
         "executor": "desktop",
     },
+    "task": {
+        "title": "Give Jarvis a task",
+        "description": "Say what you want done. Jarvis works in the background — in its own browser or straight in "
+                       "the Mac app — so you can keep using your Mac. It asks before anything that sends, pays or "
+                       "deletes, and asks before it ever needs your screen.",
+        "params": ["goal", "app", "url"],
+        # filled per mode (params.mode, decided by agent/router.py when the task is created)
+        "goal": "{goal}",
+        "executor": "web",
+    },
     "takeover": {
         "title": "Take over my Mac",
         "description": "Jarvis drives your real mouse and keyboard in any app while you watch. Press esc to stop; "
@@ -106,7 +116,31 @@ def _render(template: str, params: dict) -> str:
     return " ".join(out.split())  # collapse the gaps left by empty params
 
 
+# "Give Jarvis a task": how each routed mode becomes a goal and an executor
+TASK_MODES = {"web": ("custom", "web"), "app": ("desktop", "desktop"), "screen": ("takeover", "screen")}
+WEB_START_HINT = "Start by opening the right website with goto."
+USE_SCREEN_QUESTION = "This needs your screen for a moment — use it now?"
+
+
+def task_mode(params: dict | None) -> str:
+    m = str((params or {}).get("mode") or "web").lower()
+    return m if m in TASK_MODES else "web"
+
+
+def executor_for(kind: str, params: dict | None) -> str:
+    """Which executor runs a task: web | desktop | screen."""
+    if kind == "task":
+        return TASK_MODES[task_mode(params)][1]
+    return (WORKFLOWS.get(kind) or {}).get("executor", "web")
+
+
 def goal_for(kind: str, params: dict) -> str:
+    if kind == "task":
+        p = dict(params or {})
+        base = TASK_MODES[task_mode(p)][0]
+        if base == "custom" and not p.get("url"):
+            p["goal"] = f"{p.get('goal') or ''} {WEB_START_HINT}"
+        return goal_for(base, p)
     w = WORKFLOWS.get(kind) or WORKFLOWS["custom"]
     if kind == "takeover" and is_fill(params) and w.get("fill_goal"):
         return _render(w["fill_goal"], dict(params, app=(params or {}).get("app") or "the browser"))
@@ -120,6 +154,9 @@ def is_fill(params: dict | None) -> bool:
 
 
 def start_url_for(kind: str, params: dict) -> str | None:
+    if kind == "task":
+        url = str((params or {}).get("url") or "").strip()
+        return url or None if task_mode(params) == "web" else None
     w = WORKFLOWS.get(kind) or {}
     if "start_url" not in w:
         return None
@@ -142,6 +179,15 @@ def title_for(kind: str, params: dict) -> str:
     if kind == "desktop":
         g = (p.get("goal") or "").strip()
         return f"{p.get('app') or 'Mac app'}: {g[:60]}" if g else f"Use {p.get('app') or 'a Mac app'}"
+    if kind == "task":
+        g = " ".join(str(p.get("goal") or "").split())
+        short = f"{g[:70]}{'…' if len(g) > 70 else ''}"
+        mode = task_mode(p)
+        if mode == "app" and p.get("app"):
+            return f"{p['app']}: {short}"
+        if mode == "screen":
+            return f"On your screen: {short}"
+        return short or "A task for Jarvis"
     if kind == "takeover" and is_fill(p):
         return f"Fill the form in {p.get('app') or 'the browser'}" + (f" on {p['host']}" if p.get("host") else "")
     if kind == "takeover":
@@ -159,6 +205,11 @@ def create_workflow_task(kind: str, params: dict, card_id: int | None = None, st
         raise ValueError("custom tasks need a goal")
     if kind == "desktop" and not (params.get("app") and params.get("goal")):
         raise ValueError("desktop tasks need an app and a goal")
+    pending = None
+    if kind == "task":
+        params, pending = _routed(params)
+        if pending is not None:
+            status = "awaiting_approval"
     if kind == "takeover":
         goal = " ".join(str(params.get("goal") or "").split())
         if not goal:
@@ -167,5 +218,48 @@ def create_workflow_task(kind: str, params: dict, card_id: int | None = None, st
             raise ValueError("that goal is too long (1,000 characters at most)")
         params["goal"] = goal
     tid = store.create_task(kind, title_for(kind, params), params, status=status, card_id=card_id)
+    if pending is not None:
+        store.update_task(tid, pending=pending)
     store.log_activity("task", f"Task #{tid} created: {title_for(kind, params)}", {"task_id": tid, "kind": kind})
     return tid
+
+
+def _routed(params: dict) -> tuple[dict, dict | None]:
+    """Validate a "Give Jarvis a task" goal and decide web / app / screen (unless params.mode is given).
+    Returns (params, pending): screen mode never starts by itself — it waits for "use my screen?"."""
+    from . import router
+    p = dict(params)
+    goal = " ".join(str(p.get("goal") or "").split())
+    if not goal:
+        raise ValueError("tell Jarvis what to do")
+    if len(goal) > 1000:
+        raise ValueError("that goal is too long (1,000 characters at most)")
+    p["goal"] = goal
+    for k, limit in (("app", 200), ("url", 2048)):
+        if p.get(k) is not None:
+            p[k] = " ".join(str(p[k]).split())[:limit] or None
+            if p[k] is None:
+                p.pop(k)
+    if p.get("app") and len(p["app"]) > 60:
+        raise ValueError("app must be an app name")
+    if p.get("url") and not str(p["url"]).lower().startswith(("http://", "https://")):
+        p["url"] = "https://" + str(p["url"])
+    mode = str(p.get("mode") or "").lower()
+    if mode not in TASK_MODES:
+        r = router.route(goal, p.get("app"), p.get("url"))
+        mode = r["mode"]
+        p["route"] = {"by": r["by"], "reason": r["reason"]}
+        if r.get("app") and not p.get("app"):
+            p["app"] = r["app"]
+        if r.get("url") and not p.get("url"):
+            p["url"] = r["url"]
+    p["mode"] = mode
+    if mode == "app" and not p.get("app"):
+        p["mode"] = mode = "web"          # no app to work in: the browser it is
+    if mode != "web":
+        p.pop("url", None)
+    if mode != "screen":
+        return p, None
+    reason = (p.get("route") or {}).get("reason") or "Jarvis can't do this in the background"
+    return p, {"type": "use_screen", "question": USE_SCREEN_QUESTION, "reason": reason, "app": p.get("app"),
+               "summary": "Use your screen (Take Over) for: " + goal[:120]}

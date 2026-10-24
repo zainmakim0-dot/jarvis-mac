@@ -437,6 +437,13 @@ def create_app(port: int | None = None) -> FastAPI:
         store.log_activity("task", f"Take Over started: {params.get('goal', '')[:120]}", {"task_id": tid})
         return tid
 
+    def _background_state() -> dict:
+        try:
+            from ..agent.runner import background_state
+            return background_state()
+        except Exception:  # noqa: BLE001
+            return {"active": 0, "working": 0, "waiting": 0, "queued": 0, "web": 0, "app": 0, "task_ids": []}
+
     def _fill_status() -> dict:
         try:
             from ..fill import watcher
@@ -521,6 +528,7 @@ def create_app(port: int | None = None) -> FastAPI:
             "paused": pause.is_paused(),
             "name": prof.get("name") or prof.get("full_name") or prof.get("first_name"),
             "takeover": _takeover_state(),
+            "background": _background_state(),
             "fill": _fill_status(),
         }
         if full:
@@ -775,15 +783,35 @@ def create_app(port: int | None = None) -> FastAPI:
         await run_in_threadpool(done.wait, 1.5)
         if "error" in box:
             e = box["error"]
+            from ..agent.runner import TakeoverBusy
             from ..models import ModelUnavailable
             if isinstance(e, ModelUnavailable):
                 raise _unavailable("The agent", e)
+            if isinstance(e, TakeoverBusy):
+                raise HTTPException(409, str(e))
             raise HTTPException(500, f"Approval failed: {e}")
         store.log_activity("task", f"{'Approved' if body['approved'] else 'Rejected'} a step of task #{task_id}",
                            {"task_id": task_id, "note": note})
         out = _get_task(task_id)
         out["approve_result"] = box.get("status")
         return out
+
+    @app.post("/api/tasks/{task_id}/watch")
+    async def watch(task_id: int, request: Request):
+        """Bring a background web task's own browser window onto your screen (show) or park it again."""
+        body = await _body(request)
+        show = body.get("show", True)
+        if not isinstance(show, bool):
+            raise HTTPException(400, "show must be true or false")
+        _get_task(task_id)
+
+        def run():
+            from ..agent.runner import watch as _watch
+            try:
+                return _watch(task_id, show, activate=bool(body.get("activate", True)))
+            except ValueError as e:
+                raise HTTPException(409, str(e)) from e
+        return _call("The agent", run)
 
     @app.post("/api/tasks/{task_id}/cancel")
     def cancel(task_id: int):

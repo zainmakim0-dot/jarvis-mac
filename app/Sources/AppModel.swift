@@ -111,6 +111,7 @@ final class AppModel {
     var unfocusTakeoverToken = 0
     var linkGoalArmed = true
     var takeoverStarting = false
+    var watching: Set<Int> = []
     var draft = DraftBox()
     var savedCard: SavedCard?
     var cardLoaded = false
@@ -185,6 +186,7 @@ final class AppModel {
     var approvalsCount: Int { status?.counts?.approvals ?? 0 }
     var runActive: Bool { (status?.run_active ?? false) || (runCurrent?.running ?? false) || runCurrent?.external != nil }
     var agentActive: Bool { (status?.counts?.tasks_active ?? 0) > 0 }
+    var backgroundCount: Int { status?.background?.active ?? 0 }
     var takeover: TakeoverState? { status?.takeover }
     var takeoverActive: Bool { takeover?.active ?? false }
 
@@ -261,6 +263,10 @@ final class AppModel {
     private func tick() async {
         if due("status", takeoverActive ? 1.4 : panelOpen ? 3 : 9.5) { await refreshStatus() }
         guard isReady, failures == 0 else { return }
+        if backgroundCount > 0 || notifier?.tracking == true, due("bgtasks", 5),
+           let r: TasksResponse = try? await api.get("/api/tasks?limit=30") {
+            notifier?.observeFinished(r.tasks)
+        }
         if due("approvals", 60) || (status?.counts?.approvals ?? 0) != (lastApprovalCount ?? -1) {
             lastApprovalCount = status?.counts?.approvals ?? 0
             await checkApprovals()
@@ -607,7 +613,7 @@ final class AppModel {
                                : "Rejected. Nothing was submitted.",
                       symbol: approved ? "checkmark.circle.fill" : "hand.raised.fill")
                 invalidate("tasks", "status")
-                if approved && task.kind == "takeover" { onTakeoverStart?() }   // give the screen back to Jarvis
+                if approved && task.usesScreen { onTakeoverStart?() }   // give the screen back to Jarvis
             } catch {
                 if let e = error as? APIError, !e.isCancelled {
                     errors["task-\(task.id)"] = e.isConnection ? "Jarvis isn't reachable right now." : e.message
@@ -678,6 +684,52 @@ final class AppModel {
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(2))
             if self.linkGoal == clean { self.linkGoalArmed = true }
+        }
+    }
+
+    /// "Give Jarvis a task": the engine decides how (its own browser, the Mac app, or — only after you
+    /// say yes — your screen) and works in the background while you keep using your Mac.
+    func startTask(viaButton: Bool = false) {
+        let goal = takeoverGoal.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !goal.isEmpty, !takeoverStarting else { return }
+        guard linkGoal == nil || (viaButton && linkGoalArmed) else { return }
+        takeoverStarting = true
+        errors["takeover"] = nil
+        Task {
+            defer { takeoverStarting = false }
+            do {
+                let t: TaskInfo = try await api.post("/api/tasks", ["kind": "task", "params": ["goal": goal]], timeout: 45)
+                takeoverGoal = ""
+                tasks = [t] + (tasks ?? []).filter { $0.id != t.id }
+                notifier?.track(t.id)
+                let how: String
+                switch t.mode {
+                case "app": how = "Working in \(t.params?["app"]?.string ?? "the app") in the background"
+                case "screen": how = "This one needs your screen — answer in Tasks"
+                default: how = "Working in its own browser, in the background"
+                }
+                flash(how, symbol: t.mode == "screen" ? "hand.raised.fill" : "sparkles", section: .tasks)
+                invalidate("tasks", "status")
+            } catch {
+                if let e = error as? APIError, !e.isCancelled {
+                    errors["takeover"] = e.isConnection ? "Jarvis isn't reachable right now." : e.message
+                }
+            }
+        }
+    }
+
+    /// Bring a background task's own browser window onto the screen (or park it again).
+    func watch(_ task: TaskInfo, show: Bool = true) {
+        Task {
+            do {
+                let r: JSON = try await api.post("/api/tasks/\(task.id)/watch", ["show": show], timeout: 15)
+                if show, let pid = r["pid"]?.int, let app = NSRunningApplication(processIdentifier: pid_t(pid)) {
+                    app.activate()
+                }
+                if show { watching.insert(task.id) } else { watching.remove(task.id) }
+            } catch {
+                if let e = error as? APIError, !e.isCancelled { errors["task-\(task.id)"] = e.message }
+            }
         }
     }
 

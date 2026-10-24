@@ -1,7 +1,7 @@
 """The executor interface the runner drives, shared by the web and desktop executors.
 
     class Executor:
-        kind: "web" | "desktop"
+        kind: "web" | "desktop" | "screen"
         start(start_url=None)                       open the browser / attach to the app
         observe() -> (text, elements_by_ref)        text for the model + {ref: element dict}
         act(action, element) -> str                 perform one action, return a short note
@@ -44,6 +44,21 @@ class HumanOverride(Exception):
 
 class StopRequested(Exception):
     """Take Over: the person pressed Esc / Stop. Nothing more may happen; the task ends cancelled."""
+
+
+class NeedsForeground(ActionError):
+    """Background Mac-app work: the app ignored the change while it was in the background (the value
+    didn't change). Nothing more is tried silently; the runner asks "This step needs <app> in front
+    for a second — OK?" and only an approved retry may bring the app forward (then gives the focus back)."""
+
+    def __init__(self, app: str | None, detail: str = ""):
+        self.app = app or "the app"
+        super().__init__(detail or f"{self.app} ignored the change while it was in the background.")
+
+
+class NeedsScreen(ExecutorError):
+    """Background work can't be done this way (e.g. the app has no usable Accessibility tree). For a
+    "Give Jarvis a task" task the runner turns this into the question "use your screen for a moment?"."""
 
 
 class Executor:

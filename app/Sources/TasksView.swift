@@ -74,7 +74,7 @@ struct TasksView: View {
         let a = model.approvalsCount, r = model.status?.counts?.tasks_active ?? 0
         if model.takeoverActive { return "Jarvis is in control of your Mac · press esc to stop" }
         if a > 0 { return a == 1 ? "One step needs your OK" : "\(a) steps need your OK" }
-        if r > 0 { return "Jarvis is working in its own window" }
+        if r > 0 { return "Working in the background — keep using your Mac" }
         return "Nothing is submitted without your approval"
     }
 }
@@ -100,7 +100,8 @@ struct ApprovalCard: View {
                     Text(task.title ?? "Task #\(task.id)").font(.cardTitle).lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                     Label(kind == "question" ? "Has a question for you" : kind == "action" ? "Waiting for your approval"
-                            : kind == "paused" ? "Paused — your Mac is yours" : "Ready for your review",
+                            : kind == "paused" ? "Paused — your Mac is yours" : kind == "signin" ? "Needs you to sign in"
+                            : kind == "use_screen" ? "Needs your screen" : "Ready for your review",
                           systemImage: kind == "question" ? "questionmark.circle.fill" : kind == "paused" ? "pause.circle.fill" : "hand.raised.fill")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(Theme.warning)
@@ -112,6 +113,8 @@ struct ApprovalCard: View {
             case "question": questionBody
             case "review", "report": reviewBody
             case "paused": pausedBody
+            case "signin": signinBody
+            case "use_screen": useScreenBody
             default: actionBody
             }
 
@@ -176,6 +179,38 @@ struct ApprovalCard: View {
             Button("Resume") { model.resume(taskID: task.id) }
                 .buttonStyle(PillButtonStyle(kind: .prominent, small: false))
                 .disabled(busy)
+        }
+    }
+
+    // MARK: sign-in (background web task) and "use my screen?"
+
+    @ViewBuilder
+    private var signinBody: some View {
+        Text(pending.question ?? "Sign in in Jarvis's browser, then press Resume.").font(.body13)
+            .fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 8) {
+            Button { model.watch(task) } label: { Label("Show Jarvis's browser", systemImage: "macwindow") }
+                .buttonStyle(PillButtonStyle(kind: .secondary))
+            Spacer()
+            if busy { ProgressView().controlSize(.small) }
+            Button("Stop") { model.approve(task, approved: false, note: nil) }
+                .buttonStyle(PillButtonStyle(kind: .secondary, small: false)).disabled(busy)
+            Button("Resume") { model.approve(task, approved: true, note: nil) }
+                .buttonStyle(PillButtonStyle(kind: .prominent, small: false)).disabled(busy)
+        }
+    }
+
+    @ViewBuilder
+    private var useScreenBody: some View {
+        Text(pending.question ?? "This needs your screen for a moment — use it now?").font(.body13)
+        if let r = pending.reason { Text(r).font(.caption11).foregroundStyle(.secondary) }
+        HStack(spacing: 8) {
+            Spacer()
+            if busy { ProgressView().controlSize(.small) }
+            Button("Not now") { model.approve(task, approved: false, note: nil) }
+                .buttonStyle(PillButtonStyle(kind: .secondary, small: false)).disabled(busy)
+            Button("Use my screen") { model.approve(task, approved: true, note: nil) }
+                .buttonStyle(PillButtonStyle(kind: .prominent, small: false)).disabled(busy)
         }
     }
 
@@ -363,9 +398,18 @@ struct RunningTaskCard: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if task.usesBrowser && task.status == "running" {
+                    let on = model.watching.contains(task.id)
+                    Button(on ? "Hide" : "Watch") { model.watch(task, show: !on) }
+                        .buttonStyle(PillButtonStyle(kind: .secondary))
+                        .help(on ? "Park Jarvis's browser off-screen again" : "Bring Jarvis's browser window to the front")
+                }
                 Button("Stop") { model.cancel(task) }
                     .buttonStyle(PillButtonStyle(kind: .secondary))
                     .disabled(model.taskBusy.contains(task.id))
+            }
+            if let shot = task.steps?.last(where: { $0.screenshot != nil })?.screenshot {
+                ScreenshotThumb(path: shot, title: task.title ?? "Latest screenshot", maxHeight: 120)
             }
             if let steps = task.steps, !steps.isEmpty {
                 StepTimeline(steps: Array(steps.suffix(5)), live: true)
@@ -377,12 +421,12 @@ struct RunningTaskCard: View {
 
     private var statusText: String {
         let n = task.steps?.count ?? task.step_count ?? 0
-        if task.kind == "takeover", task.status == "running" {
+        if task.usesScreen, task.status == "running" {
             let step = model.takeover?.task_id == task.id ? model.takeover?.step : nil
             return "In control of your Mac" + (step.map { " · \($0)" } ?? " · press esc to stop")
         }
         switch task.status {
-        case "queued": return "Starting…"
+        case "queued": return task.resultText ?? "Starting…"
         case "approved": return "Approved, carrying on…"
         default: return n > 0 ? "Step \(n + 1)" : "Working…"
         }

@@ -12,6 +12,10 @@
   agent's own initiative: they are dismissed and the element that raised them is marked
   `confirms`, which makes the next click on it need approval; an approved action accepts them.
 - New tabs / popups: the executor switches to the newest page.
+- Background (settings.agent.background, the default for a visible browser): the browser is launched by
+  bgchrome — never activated, its window parked off-screen, the focus handed back if it ever takes it —
+  so you keep working while it does. show_window() / hide_window() ("Watch" in Jarvis › Tasks) bring it
+  on-screen and park it again; they work from any thread.
 
 All Playwright objects belong to the thread that called start(); the runner keeps each task's
 executor on that task's worker thread.
@@ -30,6 +34,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from .. import config
+from . import bgchrome
 from .netproxy import GuardProxy
 from .netguard import hosts_for, is_dashboard, url_problem
 from .policy import normalize_key
@@ -107,10 +112,23 @@ class WebExecutor(Executor):
     kind = "web"
 
     def __init__(self, task_id: int | None = None, headless: bool | None = None, channel: str | None = None,
-                 glide_ms: int | None = None, start_url: str | None = None, trust_start_host: bool = True):
+                 glide_ms: int | None = None, start_url: str | None = None, trust_start_host: bool = True,
+                 background: bool | None = None, launcher: str | None = None):
         s = _agent_settings()
         self.task_id = task_id
         self.headless = s.get("headless", False) if headless is None else headless
+        if background is None:
+            background = str(s.get("background", True)).lower() not in ("false", "0", "no", "off")
+        # "cdp": bgchrome (background, never takes the focus); "playwright": Playwright's own launcher
+        self.launcher = launcher or ("cdp" if background and not self.headless else "playwright")
+        self.background = self.launcher == "cdp"
+        self._chrome: bgchrome.LaunchedChrome | None = None
+        self._browser = None
+        self._bs = None                  # browser-level CDP session (worker thread)
+        self._window_id: int | None = None
+        self._windows: set[int] = set()  # windows already parked off-screen
+        self._keeper: bgchrome.FocusKeeper | None = None
+        self.watching = False
         self.channel = s.get("browser_channel", "chrome") if channel is None else channel
         self.glide_ms = s.get("cursor_glide_ms") if glide_ms is None else glide_ms  # None = distance-based
         self._pw = None
@@ -137,6 +155,13 @@ class WebExecutor(Executor):
 
     # ------------------------------------------------------------ lifecycle
 
+    @property
+    def browser_pid(self) -> int | None:
+        return self._chrome.pid if self._chrome is not None else None
+
+    def _deny_ports(self) -> set[int]:
+        return {self._chrome.port} if self._chrome is not None else set()
+
     def start(self, start_url: str | None = None) -> None:
         try:
             from playwright.sync_api import sync_playwright
@@ -150,7 +175,15 @@ class WebExecutor(Executor):
         # every connection the browser makes goes through netproxy, which enforces netguard
         # (redirects, subresources, WebSockets and DNS rebinding included)
         self._proxy = GuardProxy(lambda: self.allowed_hosts,
-                                 on_block=lambda where, why: self._blocked.append((where, why)))
+                                 on_block=lambda where, why: self._blocked.append((where, why)),
+                                 deny_loopback_ports=self._deny_ports)
+        if self.launcher == "cdp":
+            self._start_cdp(errors)
+        else:
+            self._start_playwright(errors)
+        self._after_start(start_url)
+
+    def _start_playwright(self, errors: list[str]) -> None:
         for profile in self._profiles():
             for label, kw in self._launch_options():
                 try:
@@ -171,6 +204,142 @@ class WebExecutor(Executor):
         if not self.ctx:
             self._stop_pw()
             raise ExecutorError("Couldn't start a browser for the agent (" + "; ".join(errors[:4]) + ")")
+
+    def _start_cdp(self, errors: list[str]) -> None:
+        """Background launch (bgchrome): not activated, no startup window, its one window off-screen."""
+        self._keeper = bgchrome.FocusKeeper()
+        bundled = None
+        try:
+            bundled = self._pw.chromium.executable_path
+        except Exception:  # noqa: BLE001
+            pass
+        for profile in self._profiles():
+            for label, app in bgchrome.chrome_apps(self.channel, bundled, _cached_chromium()):
+                try:
+                    self._chrome = bgchrome.launch(app, profile, self._proxy.port, headless=bool(self.headless))
+                    self._browser = self._pw.chromium.connect_over_cdp(self._chrome.endpoint, timeout=30000)
+                    self.ctx = self._browser.contexts[0] if self._browser.contexts else None
+                    if self.ctx is None:
+                        raise RuntimeError("no browser context")
+                    self._bs = self._browser.new_browser_cdp_session()
+                    try:
+                        self._bs.send("Browser.setDownloadBehavior", {"behavior": "deny"})
+                    except Exception:  # noqa: BLE001
+                        pass
+                    self.page = self._new_window()
+                    self.browser_label = label + " (in the background)"
+                    break
+                except Exception as e:  # noqa: BLE001
+                    errors.append(f"{label}: {str(e).splitlines()[0][:200]}")
+                    self._end_chrome()
+            if self.ctx:
+                break
+            self._release_profile()
+        if not self.ctx:
+            self._stop_pw()
+            raise ExecutorError("Couldn't start a browser for the agent (" + "; ".join(errors[:4]) + ")")
+        self._keep_focus()
+
+    def _new_window(self):
+        """The agent's window: created inactive (no activation) and parked off-screen."""
+        bounds = bgchrome.offscreen_bounds(bgchrome.displays())
+        params = {"url": "about:blank", "newWindow": True, "background": True, **bounds}
+        with self.ctx.expect_page(timeout=20000) as info:
+            target = self._bs.send("Target.createTarget", params)
+        page = info.value
+        try:
+            w = self._bs.send("Browser.getWindowForTarget", {"targetId": target["targetId"]})
+            self._window_id = int(w["windowId"])
+            self._windows.add(self._window_id)
+            got = w.get("bounds") or {}
+            if got.get("left") is not None and int(got["left"]) != bounds["left"]:
+                self._bs.send("Browser.setWindowBounds", {"windowId": self._window_id, "bounds": bounds})
+        except Exception as e:  # noqa: BLE001  (headless has no real window)
+            log.debug("window placement: %s", e)
+        return page
+
+    def _keep_focus(self) -> None:
+        if self._keeper is not None and not self.watching:
+            self._keeper.restore(self.browser_pid)
+
+    def _tuck_new_windows(self) -> None:
+        """Popups / new windows a page opened: park them off-screen too (unless you're watching)."""
+        if self._bs is None or self.watching:
+            return
+        for page in list(self.ctx.pages if self.ctx else []):
+            try:
+                cdp = self.ctx.new_cdp_session(page)
+                try:
+                    wid = int(cdp.send("Browser.getWindowForTarget")["windowId"])
+                finally:
+                    cdp.detach()
+                if wid in self._windows:
+                    continue
+                self._windows.add(wid)
+                self._bs.send("Browser.setWindowBounds",
+                              {"windowId": wid, "bounds": bgchrome.offscreen_bounds(bgchrome.displays())})
+            except Exception as e:  # noqa: BLE001
+                log.debug("couldn't park a new window: %s", e)
+
+    # -- Watch (any thread)
+    def show_window(self, activate: bool = True) -> bool:
+        """Bring the agent's window on-screen (and to the front when activate)."""
+        if self._chrome is None or self._window_id is None:
+            return False
+        self.watching = True
+        try:
+            bgchrome.cdp_call(self._chrome.port, "Browser.setWindowBounds",
+                              {"windowId": self._window_id, "bounds": {"windowState": "normal"}})
+            bgchrome.cdp_call(self._chrome.port, "Browser.setWindowBounds",
+                              {"windowId": self._window_id, "bounds": bgchrome.onscreen_bounds(bgchrome.displays())})
+        except Exception as e:  # noqa: BLE001
+            log.info("couldn't show the agent's browser: %s", e)
+            return False
+        if activate:
+            bgchrome.activate(self.browser_pid)
+        return True
+
+    def hide_window(self) -> bool:
+        """Park the agent's window off-screen again (it keeps working)."""
+        if self._chrome is None or self._window_id is None:
+            return False
+        self.watching = False
+        try:
+            bgchrome.cdp_call(self._chrome.port, "Browser.setWindowBounds",
+                              {"windowId": self._window_id, "bounds": {"windowState": "normal"}})
+            bgchrome.cdp_call(self._chrome.port, "Browser.setWindowBounds",
+                              {"windowId": self._window_id, "bounds": bgchrome.offscreen_bounds(bgchrome.displays())})
+            return True
+        except Exception as e:  # noqa: BLE001
+            log.info("couldn't park the agent's browser: %s", e)
+            return False
+
+    def _end_chrome(self) -> None:
+        """Close the background browser for good (and make sure its process is gone)."""
+        if self._bs is not None:
+            try:
+                self._bs.send("Browser.close")
+            except Exception:  # noqa: BLE001
+                pass
+            self._bs = None
+        if self._browser is not None:
+            try:
+                self._browser.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self._browser = None
+        if self._chrome is not None:
+            prof = self._chrome.profile
+            end = time.monotonic() + 3
+            while time.monotonic() < end and bgchrome.profile_pids(prof, main_only=False):
+                time.sleep(0.1)
+            bgchrome.kill_profile(prof, wait=2)
+            self._chrome = None
+        self.ctx = None
+        self._window_id = None
+        self._windows.clear()
+
+    def _after_start(self, start_url: str | None) -> None:
         self.ctx.add_init_script(script=CURSOR_JS)
         try:
             self.ctx.route("**/*", self._route)
@@ -179,6 +348,9 @@ class WebExecutor(Executor):
             raise ExecutorError(f"Couldn't install the browser's navigation guard: {e}") from e
         self.ctx.on("page", self._on_page)
         pages = list(self.ctx.pages)
+        if self.launcher == "cdp" and self.page is not None and self.page in pages:
+            pages.remove(self.page)
+            pages.insert(0, self.page)
         self.page = pages[0] if pages else self.ctx.new_page()
         for p in pages[1:]:  # tabs restored from a previous session of the agent's own profile
             try:
@@ -238,7 +410,9 @@ class WebExecutor(Executor):
             self._pw = None
 
     def close(self) -> None:
-        if self.ctx:
+        if self.launcher == "cdp":
+            self._end_chrome()
+        elif self.ctx:
             try:
                 self.ctx.close()
             except Exception:  # noqa: BLE001
@@ -267,6 +441,15 @@ class WebExecutor(Executor):
         if not pages:
             if not self.ctx:
                 raise ExecutorError("The browser was closed")
+            if self.launcher == "cdp":
+                if self._bs is None:
+                    raise ExecutorError("The browser was closed")
+                try:
+                    self.page = self._new_window()     # inactive and off-screen, like the first one
+                except Exception as e:  # noqa: BLE001
+                    raise ExecutorError(f"The browser window was closed ({str(e).splitlines()[0][:120]})") from e
+                self._attach(self.page)
+                return self.page
             self.page = self.ctx.new_page()
         else:
             self.page = pages[-1]
@@ -283,6 +466,8 @@ class WebExecutor(Executor):
             prob = None
             if is_dashboard(url):
                 prob = "That is Jarvis's own dashboard — the agent is never allowed to open it."
+            elif self._is_control_port(url):
+                prob = "That is the browser's own control port — the agent is never allowed to open it."
             elif url.startswith(("http://", "https://")):
                 prob = url_problem(url, self.allowed_hosts)
             if prob:
@@ -293,6 +478,18 @@ class WebExecutor(Executor):
             route.continue_()
         except Exception as e:  # noqa: BLE001  (page closed mid-request etc.)
             log.debug("route handler: %s", e)
+
+    def _is_control_port(self, url: str) -> bool:
+        if self._chrome is None:
+            return False
+        try:
+            p = urlparse(url)
+            port = p.port
+            host = (p.hostname or "").lower()
+        except ValueError:
+            return False
+        from .netguard import _is_loopback
+        return port == self._chrome.port and (_is_loopback(host) or host in ("0.0.0.0", "[::]", "::"))
 
     def _guard_current(self) -> str | None:
         """If the active page ended up somewhere it may not be (blocked / error page / a redirect
@@ -513,6 +710,8 @@ class WebExecutor(Executor):
         t = action.get("type")
         page = self._live_page()
         before = (page.url, len(self.ctx.pages))
+        if self._keeper is not None:
+            self._keeper.note(exclude=self.browser_pid)
         self._accept_dialogs = approved
         self._acting = descriptor(element) if element else None
         self._new_pages.clear()
@@ -527,6 +726,9 @@ class WebExecutor(Executor):
             self._accept_dialogs = False
             self._acting = None
         self._settle(page)
+        if self.background:
+            self._tuck_new_windows()
+            self._keep_focus()
         guard = self._guard_current()
         if guard:
             note += " " + guard + "."
@@ -677,7 +879,7 @@ class WebExecutor(Executor):
         try:
             p = Path(path)
             p.parent.mkdir(parents=True, exist_ok=True)
-            self._live_page().screenshot(path=str(p), type="jpeg", quality=60, timeout=10000)
+            self._live_page().screenshot(path=str(p), type="jpeg", quality=60, timeout=5000 if self.background else 10000)
             return str(p)
         except Exception as e:  # noqa: BLE001
             log.info("screenshot failed: %s", e)

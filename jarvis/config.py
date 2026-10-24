@@ -88,6 +88,12 @@ DEFAULTS: dict = {
         # Take Over (Jarvis drives your real mouse and keyboard): hard time limit per takeover,
         # not counting the time it waits for you.
         "takeover_max_minutes": 10,
+        # Background tasks ("Give Jarvis a task"): the agent's browser stays off-screen and never takes
+        # the focus, Mac apps are worked through Accessibility without bringing them forward.
+        "background": True,
+        "max_background_web": 2,     # browser tasks running at once
+        "max_background_app": 1,     # Mac-app tasks running at once
+        "router_role": "fast",       # model that decides web / app / screen when the rules can't tell
     },
     "server": {"host": "127.0.0.1", "port": 8777},
     # Double Tap: tap the key twice quickly to draft a reply in your voice where your cursor is.

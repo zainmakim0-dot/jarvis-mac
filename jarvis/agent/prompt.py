@@ -65,6 +65,7 @@ Rules:
 5. Buttons that submit, pay, book, confirm, send, delete or cancel a subscription are SAFE for you to click: Jarvis stops and asks the user for approval before it happens. When only that final step is left, click its button. Never use done instead.
 6. Look at RECENT STEPS: don't repeat an action that already worked; a field that shows value="..." is already filled. If an action failed, try something different.
 7. Use done only when the goal is complete (for example after the user approved the final step and the page confirms it). Use fail only if the goal truly cannot be done.
+8. If the site needs the user to sign in / log in, never type or guess a password: use ask_user with a question starting "Sign in to" — the user signs in themselves in Jarvis's browser and then you carry on.
 
 Example reply:
 {"thought": "The search form is filled in, so I click Search [9].", "action": {"type": "click", "ref": 9}}"""

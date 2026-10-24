@@ -75,6 +75,17 @@ struct TakeoverState: Codable, Hashable, Sendable {
     var reason: String?
 }
 
+/// Background tasks (`/api/status` → background).
+struct BackgroundState: Codable, Hashable, Sendable {
+    var active: Int?
+    var working: Int?
+    var waiting: Int?
+    var queued: Int?
+    var web: Int?
+    var app: Int?
+    var task_ids: [Int]?
+}
+
 /// Fill with Jarvis: what the form watcher sees in the front browser (`/api/status` → fill; counts and kinds only).
 struct FillFields: Codable, Hashable, Sendable {
     var count: Int?
@@ -117,6 +128,7 @@ struct Status: Codable, Hashable, Sendable {
     var paused: Bool?
     var name: String?
     var takeover: TakeoverState?
+    var background: BackgroundState?
     var fill: FillState?
     // full=true only
     var sources: [SourceRow]?
@@ -208,6 +220,7 @@ struct Pending: Codable, Hashable, Sendable {
     var report_path: String?
     var report_url: String?
     var app: String?
+    var host: String?
 }
 
 struct Step: Codable, Hashable, Sendable, Identifiable {
@@ -239,6 +252,13 @@ struct TaskInfo: Codable, Hashable, Sendable, Identifiable {
 
     var isFinal: Bool { ["done", "failed", "cancelled", "rejected"].contains(status) }
     var isActive: Bool { ["queued", "running", "approved"].contains(status) }
+    /// "Give Jarvis a task": web | app | screen (decided by the engine's router).
+    var mode: String? { params?["mode"]?.string }
+    /// Runs in Jarvis's own browser (so it has a window you can watch).
+    var usesBrowser: Bool {
+        kind == "task" ? mode == "web" : ["fill_form", "book_travel", "cancel_subscription", "custom", "expense_report"].contains(kind)
+    }
+    var usesScreen: Bool { kind == "takeover" || (kind == "task" && mode == "screen") }
     var resultText: String? {
         guard let r = result, !r.isNull else { return nil }
         if let s = r.string { return s }

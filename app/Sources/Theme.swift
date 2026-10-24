@@ -70,6 +70,7 @@ struct KindStyle {
         case "expense_report": return .init(symbol: "creditcard.fill", color: Color(nsColor: .systemGreen))
         case "desktop": return .init(symbol: "macwindow", color: Color(nsColor: .systemIndigo))
         case "takeover": return .init(symbol: "cursorarrow.rays", color: Theme.control)
+        case "task": return .init(symbol: "sparkles", color: Color(nsColor: .systemPurple))
         default: return .init(symbol: "globe", color: Color(nsColor: .systemPurple))
         }
     }

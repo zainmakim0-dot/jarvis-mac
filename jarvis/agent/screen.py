@@ -798,7 +798,7 @@ class ScreenExecutor(DesktopExecutor):
 
     def __init__(self, task_id: int | None = None, only_app: str | None = None, allow_keyboard: bool = True,
                  decide=None, countdown: float = 3.0, input_=None, overlay=None, monitor=None, cursor=None):
-        super().__init__(task_id=task_id, app=None)
+        super().__init__(task_id=task_id, app=None, background=False)   # Take Over is the opposite of background
         self.only_app = only_app
         self.allow_keyboard = allow_keyboard
         self.decide = decide                  # (approved: bool) -> None, from the pill's buttons

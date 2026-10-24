@@ -12,6 +12,8 @@
     jarvis search "query"
     jarvis cards                  Sidekick's current cards
     jarvis briefing               today's briefing
+    jarvis task "goal" [--app NAME] [--url URL] [--no-wait]   give the running Jarvis a task: it works in the
+                                    background (its own browser, or the Mac app) while you keep working
     jarvis task new KIND --param k=v ...   create a computer-use task (fill_form, book_travel, ...)
     jarvis task run ID            run it (pauses for approval on consequential steps)
     jarvis task approve ID | reject ID
@@ -160,8 +162,8 @@ def _api(method: str, path: str, body: dict | None = None, timeout: float = 15):
             return e.code, {"error": str(e)}
     except (urllib.error.URLError, OSError) as e:
         raise SystemExit(f"Jarvis isn't running (nothing answers on 127.0.0.1:{port}: {e}).\n"
-                         "Take Over runs inside the Jarvis engine, which shows the on-screen overlay and listens "
-                         "for Esc. Open Jarvis.app (or run `jarvis backend` in another terminal) and try again.")
+                         "Tasks and Take Over run inside the Jarvis engine (Take Over shows its on-screen overlay and "
+                         "listens for Esc). Open Jarvis.app (or run `jarvis backend` in another terminal) and try again.")
 
 
 def cmd_takeover(a) -> None:
@@ -204,7 +206,15 @@ def cmd_takeover(a) -> None:
         print("\nStopped.")
 
 
+TASK_ACTIONS = ("list", "new", "run", "approve", "reject", "show")
+
+
 def cmd_task(a) -> None:
+    words = list(a.words or [])
+    if words and words[0] not in TASK_ACTIONS:
+        return cmd_task_goal(" ".join(words), a)
+    a.action = words[0] if words else "list"
+    a.target = words[1] if len(words) > 1 else None
     from .agent import runner
     if a.action in ("run", "approve", "reject") and a.target:
         t = store.get_task(int(a.target))
@@ -231,6 +241,52 @@ def cmd_task(a) -> None:
     else:
         for t in store.tasks():
             print(f"#{t['id']:<4} {t['status']:<18} {t['kind']:<20} {t['title']}")
+
+
+def cmd_task_goal(goal: str, a) -> None:
+    """`jarvis task "goal"`: hand it to the running engine, which decides web / app / screen."""
+    goal = goal.strip()
+    if not goal:
+        raise SystemExit('Tell Jarvis what to do, e.g. jarvis task "add milk to my Reminders"')
+    params: dict = {"goal": goal}
+    if getattr(a, "app", None):
+        params["app"] = a.app
+    if getattr(a, "url", None):
+        params["url"] = a.url
+    code, t = _api("POST", "/api/tasks", {"kind": "task", "params": params}, timeout=60)
+    if code != 201:
+        raise SystemExit(t.get("error") or f"Jarvis refused ({code})")
+    tid, p = t["id"], t.get("params") or {}
+    mode = p.get("mode")
+    where = {"web": "in its own browser, in the background", "app": f"in {p.get('app')}, in the background",
+             "screen": "on your screen — only if you say yes"}.get(mode, "")
+    print(f"Task #{tid}: {t.get('title')}\nJarvis will do this {where}. "
+          + ((p.get("route") or {}).get("reason") or "") + ".")
+    if t.get("status") == "awaiting_approval":
+        pend = t.get("pending") or {}
+        print(f"  waiting for you: {pend.get('question') or pend.get('reason')} (answer in Jarvis › Tasks)")
+        return
+    if getattr(a, "no_wait", False):
+        print("Follow it in Jarvis › Tasks.")
+        return
+    seen, waiting = 0, -1
+    try:
+        while True:
+            time.sleep(1)
+            code, t = _api("GET", f"/api/tasks/{tid}")
+            for s in (t.get("steps") or [])[seen:]:
+                print(f"  {s.get('n')}. {s.get('thought') or ''} → {s.get('observation') or ''}".rstrip())
+            seen = len(t.get("steps") or [])
+            if t.get("status") in ("done", "failed", "cancelled", "rejected"):
+                print(f"{t['status']}: {t.get('result') or ''}")
+                return
+            pend = t.get("pending") or {}
+            if t.get("status") == "awaiting_approval" and waiting != seen:
+                waiting = seen
+                print(f"  waiting for you: {pend.get('summary') or pend.get('question') or pend.get('reason')} "
+                      "(decide in Jarvis › Tasks)")
+    except KeyboardInterrupt:
+        print(f"\nStopped watching; task #{tid} keeps going in the background (Jarvis › Tasks).")
 
 
 def cmd_serve(a) -> None:
@@ -294,9 +350,11 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("cards").set_defaults(fn=cmd_cards)
     sub.add_parser("briefing").set_defaults(fn=cmd_briefing)
     sub.add_parser("workflows").set_defaults(fn=cmd_workflows)
-    sp = sub.add_parser("task"); sp.add_argument("action", nargs="?", default="list",
-                                                 choices=["list", "new", "run", "approve", "reject", "show"])
-    sp.add_argument("target", nargs="?"); sp.add_argument("--param", "-p", action="append"); sp.set_defaults(fn=cmd_task)
+    sp = sub.add_parser("task", help='"goal" (background task for the running Jarvis) | list | new KIND | run ID | '
+                                     'approve ID | reject ID | show ID')
+    sp.add_argument("words", nargs="*"); sp.add_argument("--param", "-p", action="append")
+    sp.add_argument("--app", help="the Mac app to do it in"); sp.add_argument("--url", help="the web page to start on")
+    sp.add_argument("--no-wait", action="store_true", help="don't follow its steps here"); sp.set_defaults(fn=cmd_task)
     sp = sub.add_parser("takeover", help="Jarvis drives your real mouse and keyboard (needs Jarvis running)")
     sp.add_argument("goal", nargs="*"); sp.add_argument("--app", help="only use this app")
     sp.add_argument("--no-keyboard", action="store_true", help="mouse clicks only")

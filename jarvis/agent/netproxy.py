@@ -30,7 +30,8 @@ log = logging.getLogger(__name__)
 REP_OK, REP_FAILURE, REP_NOT_ALLOWED, REP_UNREACHABLE, REP_REFUSED, REP_CMD, REP_ATYP = 0, 1, 2, 4, 5, 7, 8
 
 
-def decide(host: str, port: int, allowed_hosts: set[str]) -> tuple[list[str] | None, str | None]:
+def decide(host: str, port: int, allowed_hosts: set[str],
+           deny_loopback_ports: set[int] | frozenset = frozenset()) -> tuple[list[str] | None, str | None]:
     """(addresses to connect to, None) or (None, reason it's refused)."""
     h = (host or "").lower().rstrip(".").strip("[]")
     if not h or not (0 < port < 65536):
@@ -38,6 +39,8 @@ def decide(host: str, port: int, allowed_hosts: set[str]) -> tuple[list[str] | N
     dport, dhost = netguard._dashboard()
     if port == dport and (netguard._is_loopback(h) or h == dhost.rstrip(".")):
         return None, "Jarvis's own dashboard"
+    if port in deny_loopback_ports and (netguard._is_loopback(h) or h in ("0.0.0.0", "::")):
+        return None, "the browser's own control port"
     ip = netguard._ip(h)
     addrs = [str(ip)] if ip is not None else netguard._resolve(h)
     if not addrs:
@@ -96,7 +99,7 @@ class _Handler(socketserver.BaseRequestHandler):
             if cmd != 1:
                 self._reply(REP_CMD)
                 return
-            addrs, why = decide(host, port, self.server.allowed_hosts())
+            addrs, why = decide(host, port, self.server.allowed_hosts(), self.server.deny_ports())
             if addrs is None:
                 self.server.note_blocked(host, port, why or "refused")
                 self._reply(REP_NOT_ALLOWED)
@@ -151,9 +154,11 @@ class _Server(socketserver.ThreadingTCPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, allowed_hosts: Callable[[], set[str]], on_block: Callable[[str, str], None] | None = None):
+    def __init__(self, allowed_hosts: Callable[[], set[str]], on_block: Callable[[str, str], None] | None = None,
+                 deny_loopback_ports: Callable[[], set[int]] | None = None):
         super().__init__(("127.0.0.1", 0), _Handler)
         self.allowed_hosts = allowed_hosts
+        self.deny_ports = deny_loopback_ports or (lambda: set())
         self.on_block = on_block
         self.blocked: list[tuple[str, str]] = []
 
@@ -171,8 +176,9 @@ class _Server(socketserver.ThreadingTCPServer):
 class GuardProxy:
     """Start one per agent browser; pass `chrome_proxy()` to launch_persistent_context(proxy=...)."""
 
-    def __init__(self, allowed_hosts: Callable[[], set[str]], on_block: Callable[[str, str], None] | None = None):
-        self._srv = _Server(allowed_hosts, on_block)
+    def __init__(self, allowed_hosts: Callable[[], set[str]], on_block: Callable[[str, str], None] | None = None,
+                 deny_loopback_ports: Callable[[], set[int]] | None = None):
+        self._srv = _Server(allowed_hosts, on_block, deny_loopback_ports)
         self._thread = threading.Thread(target=self._srv.serve_forever, name="jarvis-agent-proxy", daemon=True)
         self._thread.start()
 

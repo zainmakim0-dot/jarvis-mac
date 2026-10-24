@@ -15,6 +15,27 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         Bundle.main.bundleIdentifier == nil ? nil : UNUserNotificationCenter.current()
     }
     private var knownApprovals: Set<Int>?
+    /// Background tasks seen working: a notification when each one finishes.
+    private var activeTasks: Set<Int> = []
+    var tracking: Bool { !activeTasks.isEmpty }
+
+    func track(_ id: Int) { activeTasks.insert(id) }
+
+    /// Notifies once when a background task (not Take Over) that was working has finished.
+    func observeFinished(_ tasks: [TaskInfo]) {
+        for t in tasks where !t.usesScreen {
+            if t.isActive || t.status == "awaiting_approval" { activeTasks.insert(t.id); continue }
+            guard t.isFinal, activeTasks.remove(t.id) != nil else { continue }
+            let title: String
+            switch t.status {
+            case "done": title = "Jarvis finished a task"
+            case "failed": title = "Jarvis couldn't finish a task"
+            default: title = "Task stopped"
+            }
+            post(id: "done-\(t.id)", title: title, subtitle: t.title, body: t.resultText ?? "See Jarvis › Tasks.",
+                 section: .tasks)
+        }
+    }
 
     func setUp() {
         center?.delegate = self
@@ -42,10 +63,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             case "question": body = p?.question ?? "Jarvis has a question for you."
             case "review", "report": body = p?.reason ?? "Review it before it's submitted."
             case "paused": body = (p?.reason ?? "Jarvis paused.") + " Resume or stop it in Jarvis › Tasks."
+            case "signin": body = p?.question ?? "Sign in in Jarvis's browser, then press Resume."
+            case "use_screen": body = (p?.question ?? "This needs your screen for a moment — use it now?")
+                + " Answer in Jarvis › Tasks."
             default: body = p?.reason ?? p?.summary ?? "Jarvis is waiting for your OK."
             }
             post(id: "approval-\(t.id)", title: p?.type == "question" ? "Jarvis has a question"
-                    : p?.type == "paused" ? "Jarvis paused" : "Jarvis needs your approval",
+                    : p?.type == "paused" ? "Jarvis paused" : p?.type == "signin" ? "Jarvis needs you to sign in"
+                    : p?.type == "use_screen" ? "Jarvis needs your screen" : "Jarvis needs your approval",
                  subtitle: t.title, body: body, section: .tasks)
         }
     }

@@ -9,7 +9,14 @@
   the matching menu item; open_app → `open -a`.
 - Needs Accessibility permission (AXIsProcessTrusted); start() raises ExecutorError with the
   System Settings path if it's missing.
-- A transparent, click-through overlay window draws the virtual cursor at the target's frame.
+- Background (settings.agent.background, the default): the app is opened with `open -g` and never
+  activated; the cursor is never moved. Every change is read back: if the app ignored it while in the
+  background (the value didn't change), NeedsForeground is raised and the runner asks "This step needs
+  <app> in front for a second — OK?"; only that approved retry brings the app forward, and the app you
+  were using gets the focus straight back. An app whose window exposes no controls at all raises
+  NeedsScreen at start (a "Give Jarvis a task" task then asks to use your screen).
+- A transparent, click-through overlay window draws the virtual cursor at the target's frame — in the
+  background only when that spot of the target app's window is actually visible (never over your app).
   AppKit windows can only be created on the main thread, so the overlay is drawn only when this
   runs on the main thread or inside a running NSApplication (the menu bar app); otherwise it is
   skipped (logged once) and everything else works the same.
@@ -24,7 +31,8 @@ import threading
 import time
 from pathlib import Path
 
-from .executor import ActionError, CHECK_ROLES, Executor, ExecutorError, format_element, short_label
+from .executor import (ActionError, CHECK_ROLES, Executor, ExecutorError, NeedsForeground, NeedsScreen, format_element,
+                       short_label)
 
 log = logging.getLogger("jarvis.agent.desktop")
 
@@ -67,6 +75,7 @@ SENSITIVE_APPS = {"terminal", "com.apple.terminal", "iterm", "iterm2", "com.goog
 from .policy import CODE_APPS  # noqa: E402  (one list of code-capable apps for both executors)
 SENSITIVE_APPS |= CODE_APPS
 CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]")
+SYNTHETIC_TAG = 0x4A415256          # same tag as Take Over's events: a running takeover never mistakes them for you
 
 
 def _norm_app(name: str | None) -> str:
@@ -100,6 +109,63 @@ def same_app(requested: str | None, declared: str | None) -> bool:
     names_r = {r} | ({_bundle_name(requested)} if "." in r else set())
     names_d = {d} | ({_bundle_name(declared)} if "." in d else set())
     return bool((names_r & names_d) - {None})
+
+
+def _setting_background() -> bool:
+    try:
+        from .. import config
+        v = config.load_settings().get("agent", {}).get("background", True)
+    except Exception:  # noqa: BLE001
+        v = True
+    return str(v).lower() not in ("false", "0", "no", "off")
+
+
+def frontmost_pid() -> int | None:
+    try:
+        from AppKit import NSWorkspace
+        a = NSWorkspace.sharedWorkspace().frontmostApplication()
+        return int(a.processIdentifier()) if a is not None else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def activate_pid(pid: int | None) -> bool:
+    if not pid:
+        return False
+    try:
+        from AppKit import NSRunningApplication
+        a = NSRunningApplication.runningApplicationWithProcessIdentifier_(int(pid))
+        return bool(a is not None and a.activateWithOptions_(0))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def visible_at(x: float, y: float, pid: int | None) -> bool:
+    """Is the spot (x, y) — global top-left coordinates — showing a window of `pid` right now (the
+    frontmost normal window there belongs to it)? Jarvis's own overlay windows are skipped."""
+    if not pid:
+        return False
+    try:
+        import os as _os
+        import Quartz as Q
+        info = Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionOnScreenOnly | Q.kCGWindowListExcludeDesktopElements,
+                                            Q.kCGNullWindowID) or []
+        me = _os.getpid()
+        for w in info:      # front to back
+            owner = int(w.get("kCGWindowOwnerPID", -1))
+            if owner == me or int(w.get("kCGWindowLayer", 0)) != 0 or float(w.get("kCGWindowAlpha", 1)) == 0:
+                continue
+            b = w.get("kCGWindowBounds") or {}
+            bx, by = float(b.get("X", 0)), float(b.get("Y", 0))
+            if bx <= x <= bx + float(b.get("Width", 0)) and by <= y <= by + float(b.get("Height", 0)):
+                return owner == int(pid)
+    except Exception:  # noqa: BLE001
+        return False
+    return False
+
+
+def _same_text(a, b) -> bool:
+    return " ".join(str(a or "").split()) == " ".join(str(b or "").split())
 
 
 def ax_trusted() -> bool:
@@ -177,8 +243,9 @@ def parse_key(key: str) -> tuple[int, list[str]]:
 class DesktopExecutor(Executor):
     kind = "desktop"
 
-    def __init__(self, task_id: int | None = None, app: str | None = None):
+    def __init__(self, task_id: int | None = None, app: str | None = None, background: bool | None = None):
         self.task_id = task_id
+        self.background = _setting_background() if background is None else bool(background)
         self.declared_app = app          # the only app this task may open / operate
         self.app_name = app
         self.pid: int | None = None
@@ -197,11 +264,23 @@ class DesktopExecutor(Executor):
                 f"Privacy & Security → Accessibility for the app running Jarvis ({AX_SETTINGS_URL}), then try again.")
         if self.app_name:
             self._attach(self.app_name, launch=True)
+            if self.background:
+                self._check_usable()
         try:
             self.overlay = Overlay.create()
         except Exception as e:  # noqa: BLE001
             log.info("cursor overlay unavailable: %s", e)
             self.overlay = None
+
+    def _check_usable(self) -> None:
+        """A window with no controls and no text at all can't be worked through Accessibility."""
+        win = self._window()
+        if win is None:
+            return              # no window yet: the agent can open one (cmd+n)
+        found, texts = self.walk(win)
+        if not found and not texts:
+            raise NeedsScreen(f"{self.app_name} doesn't show its controls to Jarvis, so it can't be worked in "
+                              "the background.")
 
     def _running_app(self, name: str):
         from AppKit import NSRunningApplication, NSWorkspace
@@ -227,7 +306,9 @@ class DesktopExecutor(Executor):
         a = self._running_app(name)
         launched = False
         if a is None and launch:
-            r = subprocess.run(["open", "-a", name], capture_output=True, text=True, timeout=20)
+            # -g: open it behind your work; it never comes to the front by itself
+            cmd = ["open", "-g", "-a", name] if self.background else ["open", "-a", name]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
             if r.returncode != 0:
                 raise ActionError(f"Couldn't open the app {name!r}: {r.stderr.strip()[:200]}")
             launched = True
@@ -373,7 +454,12 @@ class DesktopExecutor(Executor):
         if self.overlay is None or not el or not el.get("frame"):
             return
         x, y, w, h = el["frame"]
-        self.overlay.glide(x + min(w / 2, 40), y + h / 2, label)
+        tx, ty = x + min(w / 2, 40), y + h / 2
+        if self.background and not visible_at(tx, ty, self.pid):
+            self.overlay.hide()           # that spot isn't on screen: never draw over the app you're using
+            self.overlay.pos = None
+            return
+        self.overlay.glide(tx, ty, label)
 
     def point_at(self, el: dict, label: str) -> None:
         self._show_cursor(el, label)
@@ -416,6 +502,7 @@ class DesktopExecutor(Executor):
         if t == "focus":
             AS.AXUIElementSetAttributeValue(ax, "AXFocused", True)
             return f"Focused {short_label(el)}."
+        front = bool(action.get("foreground")) and approved
         if t == "type":
             text = str(action.get("text") or "")
             if CONTROL_CHARS.search(text):
@@ -425,23 +512,71 @@ class DesktopExecutor(Executor):
                                   "won't type into a Mac app. Type a single line; to press Return use the press "
                                   "action (it asks the user first).")
             self._show_cursor(el, f"Typing into “{(el.get('name') or '')[:40]}”…")
+            if front:
+                return self._in_front(lambda: self._type_keys(ax, text), f"Typed {json.dumps(text[:120])} into "
+                                      f"{short_label(el)} (with {self.app_name} in front for a moment).")
             AS.AXUIElementSetAttributeValue(ax, "AXFocused", True)
             err = AS.AXUIElementSetAttributeValue(ax, "AXValue", text)
-            if err != 0:
-                # not settable: select all and type it as keystrokes to this app only
-                self._post_key(KEYCODES["a"], ["command"])
-                self._type_text(text)
+            if err != 0 or self._ignored(ax, text):
+                # not settable (or ignored): select all and type it as keystrokes to this app only
+                self._type_keys(ax, text)
             time.sleep(0.2)
+            if self.background and self._ignored(ax, text):
+                raise NeedsForeground(self.app_name, f"{self.app_name} didn't take the text while it was in the "
+                                                     "background.")
             return f"Typed {json.dumps(text[:120])} into {short_label(el)}."
         if t == "check":
             want = bool(action.get("checked", True))
             if bool(el.get("checked")) != want:
                 self._show_cursor(el, f"{'Ticking' if want else 'Unticking'} “{(el.get('name') or '')[:40]}”")
+                if front:
+                    return self._in_front(lambda: self._press(ax), f"{'Ticked' if want else 'Unticked'} "
+                                          f"{short_label(el)} (with {self.app_name} in front for a moment).")
                 self._press(ax)
+                if self.background:
+                    time.sleep(0.15)
+                    now = _attr(ax, "AXValue")
+                    try:
+                        if now is not None and bool(int(now)) != want:
+                            raise NeedsForeground(self.app_name, f"{self.app_name} didn't change the checkbox while "
+                                                                 "it was in the background.")
+                    except (TypeError, ValueError):
+                        pass
             return f"{'Ticked' if want else 'Unticked'} {short_label(el)}."
         if t == "select":
             return self._select(ax, el, str(action.get("option") or ""))
         raise ActionError(f"The Mac executor can't do {t!r}.")
+
+    def _ignored(self, ax, text: str) -> bool:
+        """The field still doesn't show the text (only when its value can be read back at all)."""
+        if _s(_attr(ax, "AXRole"), 60) == "AXSecureTextField":
+            return False                  # its value can't be read back
+        now = _attr(ax, "AXValue")
+        if now is None or not isinstance(now, str):
+            return False
+        want = " ".join(str(text).split())
+        return not (_same_text(now, text) or (want and want in " ".join(now.split())))
+
+    def _type_keys(self, ax, text: str) -> None:
+        AS = _ax()
+        AS.AXUIElementSetAttributeValue(ax, "AXFocused", True)
+        self._post_key(KEYCODES["a"], ["command"])
+        self._type_text(text)
+
+    def _in_front(self, fn, note: str) -> str:
+        """You approved bringing the app forward for this one step: do it, then give the focus back."""
+        prev = frontmost_pid()
+        activate_pid(self.pid)
+        end = time.monotonic() + 1.5
+        while time.monotonic() < end and frontmost_pid() != self.pid:
+            time.sleep(0.05)
+        try:
+            fn()
+            time.sleep(0.2)
+        finally:
+            if prev and prev != self.pid:
+                activate_pid(prev)
+        return note
 
     def _ax_el(self, ref):
         if ref is None or int(ref) not in self._els:
@@ -490,6 +625,7 @@ class DesktopExecutor(Executor):
         for down in (True, False):
             ev = Q.CGEventCreateKeyboardEvent(None, code, down)
             Q.CGEventSetFlags(ev, flags)
+            Q.CGEventSetIntegerValueField(ev, Q.kCGEventSourceUserData, SYNTHETIC_TAG)
             Q.CGEventPostToPid(self.pid, ev)
             time.sleep(0.01)
 
@@ -501,6 +637,7 @@ class DesktopExecutor(Executor):
             for down in (True, False):
                 ev = Q.CGEventCreateKeyboardEvent(None, 0, down)
                 Q.CGEventKeyboardSetUnicodeString(ev, len(ch.encode("utf-16-le")) // 2, ch)
+                Q.CGEventSetIntegerValueField(ev, Q.kCGEventSourceUserData, SYNTHETIC_TAG)
                 Q.CGEventPostToPid(self.pid, ev)
             time.sleep(0.004)
 
